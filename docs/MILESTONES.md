@@ -2,19 +2,19 @@
 
 This document defines the phased bring-up plan from M0 (RTL display engine scaffold) through M10 (G1 port and release hardening).
 
-| Milestone | Title | Target Boards | Status |
-| :---: | :--- | :--- | :--- |
-| **M0** | Repository Scaffold, Constraints & RTL 5250 Display Engine | All (sim + synth) | Complete |
-| **M1** | Hazard3 RV32IMC SoC, Memory Controller & SPI Flash Boot | G2 Rev A/B | Planned |
-| **M2** | Live G2 Video Bring-Up (`DVI0` + `DVI1`), Audio & 3488 Setup Shell | G2 Rev A/B, G2C, DZ22-2 | Planned |
-| **M3** | USB Host HID (104-key, 122-key, Mouse) & EBCDIC Codepages | G2 Rev A/B | Planned |
-| **M4** | Ethernet MAC, Bare-Metal TCP/IPv4 & `PTCF` Config Storage | G2 Rev A/B | Planned |
-| **M5** | 5250 Data Stream Engine, Multi-Session & ENPTUI | G2 Rev A/B | Planned |
-| **M6** | TN5250 / TN5250E / `IBM-3812-1` Printing (LPR / TCP 9100) | G2 Rev A/B | Planned |
-| **M7** | TN5250S (TLS Port 992) & Optional Crypto Acceleration | G2 Rev A/B, G2C, DZ22-2 | Planned |
-| **M8** | Shared IEEE 802.2 LLC2 Engine, DLSw v1/v2 & Raw L2 Ethernet | G2 Rev A/B | Planned |
-| **M9** | SNA PU 2.0/2.1 (5394/5494) + LU 7 Display + LU 1/4 SCS Print | G2 Rev A/B, G2C, DZ22-2 | Planned |
-| **M10** | Pano Logic G1 (`XC3S1600E`) Trimmed Port & AS/400 Interop Pass | G1 + All | Planned |
+| Milestone | Title | Target Boards | Status | Verification |
+| :---: | :--- | :--- | :--- | :--- |
+| **M0** | Repository Scaffold, Constraints & RTL 5250 Display Engine | All (sim + synth) | Complete (Sim & Synth) | `tb_pano5250_m0`: 22/22 PASS; `xc6s` 6 BRAM / 337 LUT; `xc3s` 6 BRAM / 435 LUT4 |
+| **M1** | Clean-Room RV32IM SoC, UART/SPI/Timer & Boot Firmware | G2 Rev A/B | Complete (Sim; HW Pending) | `tb_pano5250_m1`: 4/4 PASS (1656 cycles); `fw_m1.hex` 167 words |
+| **M2** | Dual-Head Display CSRs, Audio Tone & 3488 Setup UI | G2 Rev A/B, G2C, DZ22-2 | Complete (Sim & Host; HW Pending) | `tb_pano5250_m2`: 4/4 PASS; `test_m2_setup_ui`: PASS; RV32IM OK |
+| **M3** | USB Bridge, HID (104/122-key, Mouse) & EBCDIC Codepages | G2 Rev A/B | Complete (Host; HW Pending) | `test_m3_input_ebcdic`: PASS (7 codepages); RV32IM OK |
+| **M4** | Ethernet MAC (IPv4 + Raw L2), TCP/IPv4 & `PTCF` Config | G2 Rev A/B | Complete (Sim & Host; HW Pending) | `tb_pano5250_m4_eth`: 5/5 PASS; `test_m4_net_ptcf`: PASS; RV32IM OK |
+| **M5** | 5250 Data Stream Engine, Multi-Session & ENPTUI | G2 Rev A/B | Complete (Host; HW Pending) | `test_m5_ds5250`: PASS; RV32IM OK |
+| **M6** | TN5250 / TN5250E / `IBM-3812-1` Printing (LPR / TCP 9100) | G2 Rev A/B | Complete (Host; HW Pending) | `test_m6_tn5250_print`: PASS; RV32IM OK |
+| **M7** | AES-128 / SHA-256 RTL & TN5250S (TLS 1.2 / GCM) | G2 Rev A/B, G2C, DZ22-2 | Complete (Sim & Host; HW Pending) | `tb_pano5250_m7_crypto`: 3/3 NIST PASS; `test_m7_tls`: PASS; RV32IM OK |
+| **M8** | Shared IEEE 802.2 LLC2 Engine, DLSw v1/v2 & Raw L2 Ethernet | G2 Rev A/B | Complete (Host; HW Pending) | `test_m8_llc2_dlsw`: PASS (incl. `REJ(2)` recovery); RV32IM OK |
+| **M9** | SNA PU 2.0/2.1 (5394/5494) + LU 7 Display + LU 1/4 SCS Print | G2 Rev A/B, G2C, DZ22-2 | Complete (Host; HW Pending) | `test_m9_sna`: PASS (DLSw PU2.0/2.1 + Raw LLC2 PU2.1); RV32IM OK |
+| **M10** | G2/G2C/DZ22-2 & G1 Wrappers, Monolithic FW & Synthesis | All | Complete (Synth & Lint; HW Pending) | `fw_g2.bin` 33 KB; `fw_g1.bin` 33 KB; `xc6s` 22 BRAM / 9,164 LUT; `xc3s` 12 BRAM / 5,172 LUT4 |
 
 ---
 

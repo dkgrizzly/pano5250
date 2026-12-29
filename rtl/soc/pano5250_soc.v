@@ -368,6 +368,11 @@ module pano5250_soc #(
             );
             wire _unused_d1 = d1_ft;
         end else begin : gen_no_head1
+            always @(*) begin
+                d1_ctrl   = 32'd0;
+                d1_cursor = 32'd0;
+                d1_split  = 32'd0;
+            end
             assign d1_r     = 8'd0;
             assign d1_g     = 8'd0;
             assign d1_b     = 8'd0;

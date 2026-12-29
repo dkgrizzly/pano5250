@@ -38,18 +38,42 @@ TOP_RTL := \
 	$(VIDEO_RTL) \
 	rtl/top/pano5250_m0_top.v
 
-.PHONY: help dirs font fw-m1 test-m0 test-m1 lint synth-g2 synth-g1 synth-check clean
+G2_RTL := $(SOC_RTL) rtl/top/pano5250_g2_top.v
+G1_RTL := $(SOC_RTL) rtl/top/pano5250_g1_top.v
+
+APP_SRCS := \
+	fw/boot/start.S \
+	fw/common/libc_mini.c \
+	fw/storage/ptcf_config.c \
+	fw/ui/setup_ui.c \
+	fw/ebcdic/codepages.c \
+	fw/input/hid_keymap.c \
+	fw/net/net_stack.c \
+	fw/ds5250/ds5250.c \
+	fw/ds5250/session_mgr.c \
+	fw/print/scs_print.c \
+	fw/tn5250/tn5250.c \
+	fw/tls/tls_client.c \
+	fw/sna/llc2.c \
+	fw/sna/dlsw.c \
+	fw/sna/sna_controller.c \
+	fw/app/main.c
+
+.PHONY: help dirs font fw-m1 fw-g2 fw-g1 test-m0 test-m1 test-m2 test-m3 test-m4 test-m5 test-m6 test-m7 test-m8 test-m9 test-all lint synth-g2 synth-g1 synth-check check-all clean
 
 help:
 	@echo "Pano5250 Makefile targets:"
 	@echo "  font         Generate build/font_8x16.hex (256 glyphs x 16 rows)"
 	@echo "  fw-m1        Compile bare-metal RV32IM M1 self-test firmware"
-	@echo "  test-m0      Run self-checking Icarus Verilog M0 testbench"
-	@echo "  test-m1      Run self-checking Icarus Verilog M1 SoC testbench"
-	@echo "  lint         Run Verilator --lint-only -Wall across all RTL"
-	@echo "  synth-g2     Yosys xc6s synthesis check (G2 / G2C / DZ22-2)"
-	@echo "  synth-g1     Yosys xc3s synthesis check (G1 XC3S1600E)"
+	@echo "  fw-g2        Compile monolithic RV32IM firmware for G2/G2C/DZ22-2 (8 sessions)"
+	@echo "  fw-g1        Compile monolithic RV32IM firmware for G1 (4 sessions)"
+	@echo "  test-m0..m9  Run milestone RTL and host C test suites"
+	@echo "  test-all     Run all milestone tests (M0 through M9)"
+	@echo "  lint         Run Verilator --lint-only -Wall across all RTL tops"
+	@echo "  synth-g2     Yosys xc6s synthesis check on pano5250_g2_top"
+	@echo "  synth-g1     Yosys xc3s synthesis check on pano5250_g1_top"
 	@echo "  synth-check  Run both synth-g2 and synth-g1"
+	@echo "  check-all    Run fw-g2, fw-g1, test-all, lint, and synth-check"
 	@echo "  clean        Remove build outputs"
 
 dirs:
@@ -63,6 +87,22 @@ fw-m1: dirs
 		-Ifw/include -T fw/boot/link.ld fw/boot/start.S fw/boot/m1_selftest.c -o $(BUILD_DIR)/fw_m1.elf
 	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_m1.elf $(BUILD_DIR)/fw_m1.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_m1.bin -o $(FW_M1_HEX) --words 4096
+
+fw-g2: dirs
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+		-DPANO5250_MAX_SESSIONS=8 -Ifw/include -T fw/app/link_app.ld $(APP_SRCS) -lgcc -o $(BUILD_DIR)/fw_g2.elf
+	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g2.elf $(BUILD_DIR)/fw_g2.bin
+	@ls -lh $(BUILD_DIR)/fw_g2.bin
+
+fw-g1: dirs
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+		-DPANO5250_MAX_SESSIONS=4 -Ifw/include -T fw/app/link_app.ld $(APP_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1.elf
+	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g1.elf $(BUILD_DIR)/fw_g1.bin
+	@ls -lh $(BUILD_DIR)/fw_g1.bin
+
+test-all: test-m0 test-m1 test-m2 test-m3 test-m4 test-m5 test-m6 test-m7 test-m8 test-m9
+
+check-all: fw-g2 fw-g1 test-all lint synth-check
 
 test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
@@ -126,27 +166,29 @@ test-m1: font fw-m1
 lint: font fw-m1
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_m0_top $(TOP_RTL)
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_soc $(SOC_RTL)
+	$(VERILATOR) --lint-only -Wall --top-module pano5250_g2_top $(G2_RTL)
+	$(VERILATOR) --lint-only -Wall --top-module pano5250_g1_top $(G1_RTL)
 	@echo "Verilator lint PASS"
 
-synth-g2: font
+synth-g2: font fw-m1
 	@mkdir -p $(BUILD_DIR)/synth
-	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_xc6s.log -p "\
-		read_verilog $(TOP_RTL); \
-		chparam -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_m0_top; \
-		synth_xilinx -family xc6s -ise -flatten -nowidelut -top pano5250_m0_top; \
+	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_g2_xc6s.log -p "\
+		read_verilog $(G2_RTL); \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_M1_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g2_top; \
+		synth_xilinx -family xc6s -ise -flatten -nowidelut -top pano5250_g2_top; \
 		stat"
-	@echo "=== Yosys xc6s (G2 / G2C / DZ22-2) Summary ==="
-	@grep -E "Number of cells:|LUT|FD|RAMB16|RAMB8|RAM64|RAM32|DSP48|BUFG" $(BUILD_DIR)/synth/yosys_xc6s.log | tail -n 30
+	@echo "=== Yosys xc6s (pano5250_g2_top: G2 / G2C / DZ22-2) Summary ==="
+	@grep -E "Number of cells:|LUT|FD|RAMB16|RAMB8|RAM64|RAM32|DSP48|BUFG" $(BUILD_DIR)/synth/yosys_g2_xc6s.log | tail -n 30
 
-synth-g1: font
+synth-g1: font fw-m1
 	@mkdir -p $(BUILD_DIR)/synth
-	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_xc3s.log -p "\
-		read_verilog $(TOP_RTL); \
-		chparam -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_m0_top; \
-		synth_xilinx -family xc3s -ise -flatten -nowidelut -top pano5250_m0_top; \
+	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_g1_xc3s.log -p "\
+		read_verilog $(G1_RTL); \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_M1_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
+		synth_xilinx -family xc3s -ise -flatten -nowidelut -top pano5250_g1_top; \
 		stat"
-	@echo "=== Yosys xc3s (G1 XC3S1600E) Summary ==="
-	@grep -E "Number of cells:|LUT|FD|RAMB16|RAMB8|RAM64|RAM32|DSP48|BUFG" $(BUILD_DIR)/synth/yosys_xc3s.log | tail -n 30
+	@echo "=== Yosys xc3s (pano5250_g1_top: G1 XC3S1600E) Summary ==="
+	@grep -E "Number of cells:|LUT|FD|RAMB16|RAMB8|RAM64|RAM32|DSP48|BUFG" $(BUILD_DIR)/synth/yosys_g1_xc3s.log | tail -n 30
 
 synth-check: synth-g2 synth-g1
 

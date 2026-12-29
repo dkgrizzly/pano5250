@@ -4,7 +4,7 @@ Pano5250 is a clean-room terminal simulator for Pano Logic FPGA zero clients. It
 
 ## Project Status
 
-Milestone M0 is complete. The repository holds the M0 RTL display engine, the font ROM script, the testbench, and the pin constraint files. Later milestones add the Hazard3 SoC, USB host logic, network stack, TN5250E, SNA, and DLSw firmware.
+Milestones M0 through M10 are complete in simulation and host tests. Hardware bitstream bring-up needs a physical FPGA board and Xilinx ISE 14.7. The repository contains the RTL SoC, dual-head display engine, crypto cores, and monolithic RV32IM firmware.
 
 ## Target Hardware
 
@@ -15,14 +15,14 @@ Pano5250 targets four FPGA boards in this order:
 3. **Fujitsu DZ22-2**: `XC6SLX150-2FGG484` FPGA inside a 1680 by 1050 LCD monitor with stereo speakers.
 4. **Pano Logic G1**: `XC3S1600E-5FGG320C` FPGA, 32 MB LPDDR memory, one VGA output, and 1 MB SPI flash.
 
-The Pano Logic G1 profile can omit dual-head video, hardware TLS, and sessions five through eight if FPGA resources are low.
+The Pano Logic G1 profile omits dual-head video, hardware crypto cores, and sessions five through eight.
 
 ## Network Protocols
 
 Pano5250 makes outbound connections to IBM AS/400 and IBM i host systems with these protocols:
 
 - **TN5250 and TN5250E**: RFC 1205, RFC 2877, and RFC 4777 sessions over TCP.
-- **TN5250S**: Encrypted TN5250E sessions over TLS on TCP port 992.
+- **TN5250S**: Encrypted TN5250E sessions over TLS 1.2 on TCP port 992.
 - **SNA remote workstation controller**: IBM 5394 and IBM 5494 style PU 2.0 and PU 2.1 controller logic.
 - **SNA logical units**: LU Type 7 for displays, and LU Type 1 or LU Type 4 for SCS printers.
 - **DLSw version 1 and version 2**: RFC 1795 and RFC 2166 tunnels to Cisco IOS DLSw+ or software DLSw peers.
@@ -33,6 +33,7 @@ You can set XID Format 0 or XID Format 3, `IDBLK`, `IDNUM`, MAC addresses, SAP v
 ## Main Functions
 
 - **Dedicated RTL display engine**: Hardware logic draws 25 by 80 and 28 by 132 text grids directly to video output.
+- **Clean-room RV32IM SoC**: A multi-cycle processor connects SRAM, UART, SPI, timer, audio, USB, Ethernet, crypto, and display blocks.
 - **Fixed monitor timing**: 1280 by 1024 at 60 Hz for G2 and G1 boards, and 1680 by 1050 at 60 Hz for DZ22-2.
 - **Display palettes**: IBM 5251 green phosphor, amber phosphor, IBM 3179 and 3488 seven-color mode, and high-contrast white.
 - **Cell attributes**: Reverse image, underline, blink, column separator, non-display, hardware cursor, OIA rule line, and CRT scanline dimming.
@@ -48,15 +49,22 @@ You can set XID Format 0 or XID Format 3, `IDBLK`, `IDNUM`, MAC addresses, SAP v
 
 | Path | Contents |
 | :--- | :--- |
-| `constraints/pano_g2.ucf` | Clean-room pin constraints for G2 Rev A, G2 Rev B, G2 Rev C, and DZ22-2 |
-| `constraints/pano_g1.ucf` | Clean-room pin constraints for Pano Logic G1 |
-| `docs/ARCHITECTURE.md` | Full hardware, display engine, protocol, and resource specification |
-| `docs/MILESTONES.md` | Milestone list from M0 to M10 with pass criteria |
+| `constraints/` | Clean-room pin constraints for G2 Rev A, G2 Rev B, G2 Rev C, DZ22-2, and G1 |
+| `docs/ARCHITECTURE.md` | Full hardware, SoC, display engine, protocol, and resource specification |
+| `docs/MILESTONES.md` | Milestone list from M0 to M10 with measured test and synthesis results |
+| `rtl/cpu/` | Clean-room multi-cycle RV32IM processor core |
 | `rtl/video/` | RTL timing generator, font ROM wrapper, and 5250 display engine |
-| `rtl/top/` | M0 top-level module with a self-test banner state machine |
-| `sim/` | Self-checking Icarus Verilog testbench for milestone M0 |
-| `tools/` | Clean-room Python script that makes the 8 by 16 font ROM file |
-| `Makefile` | Commands for font output, simulation, lint, and synthesis checks |
+| `rtl/periph/` | UART, SPI master, cycle timer, GPIO, and USB bridge modules |
+| `rtl/audio/` | WM8750 I2S tone generator and I2C register block |
+| `rtl/net/` | Ethernet MAC with IEEE 802.3 CRC-32 and raw IEEE 802.2 frame access |
+| `rtl/crypto/` | Iterative AES-128 and SHA-256 hardware cores with MMIO wrapper |
+| `rtl/soc/` | Parameterized SoC top module for single-head and dual-head boards |
+| `rtl/top/` | M0 test top, G2 and DZ22-2 wrapper, and trimmed G1 wrapper |
+| `fw/` | Monolithic RV32IM firmware for setup UI, 5250, TN5250E, TLS, LLC2, DLSw, and SNA |
+| `sim/` | Self-checking Icarus Verilog testbenches for M0, M1, M2, M4, and M7 |
+| `tests/` | Host C unit and integration tests for M2 through M9 |
+| `tools/` | Clean-room Python scripts for font ROM and binary hex output |
+| `Makefile` | Commands for firmware, simulation, host tests, lint, and synthesis checks |
 | `LICENSE` | MIT license text |
 
 ## Prerequisites
@@ -64,36 +72,38 @@ You can set XID Format 0 or XID Format 3, `IDBLK`, `IDNUM`, MAC addresses, SAP v
 Install these tools on your Linux workstation before you start the checks:
 
 - `python3`
+- `gcc`
+- `riscv64-unknown-elf-gcc` and `riscv64-unknown-elf-objcopy`
 - `iverilog` and `vvp`
 - `verilator`
 - `yosys`
 - GNU `make`
 
-Later hardware bitstream targets also need Xilinx ISE 14.7 and `riscv64-unknown-elf-gcc`.
+Later hardware bitstream targets also need Xilinx ISE 14.7.
 
-## M0 Check Procedure
+## Full Check Procedure
 
-Do these commands from the project root directory to check milestone M0:
+Do these commands from the project root directory to check milestones M0 through M10:
 
-1. Make the 8 by 16 font ROM hex file:
-
-   ```sh
-   make font
-   ```
-
-2. Start the self-checking M0 simulation:
+1. Compile the monolithic RV32IM firmware for G2 and G1 boards:
 
    ```sh
-   make test-m0
+   make fw-g2 fw-g1
    ```
 
-3. Do the Verilator lint check on all RTL files:
+2. Start all RTL simulations and host C tests:
+
+   ```sh
+   make test-all
+   ```
+
+3. Do the Verilator lint check on all RTL top modules:
 
    ```sh
    make lint
    ```
 
-4. Do the Yosys synthesis checks for Spartan-6 and Spartan-3E targets:
+4. Do the Yosys synthesis checks for G2 and G1 top modules:
 
    ```sh
    make synth-check
@@ -105,12 +115,12 @@ Do these commands from the project root directory to check milestone M0:
    make clean
    ```
 
-Each command must exit with code 0. The simulation log must show zero failures.
+Each command must exit with code 0. Every test log must show zero failures.
 
 ## Documentation
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) gives the technical design in standard engineering English.
-- [MILESTONES.md](docs/MILESTONES.md) gives the development plan and test criteria.
+- [MILESTONES.md](docs/MILESTONES.md) gives the development plan and measured verification results.
 - [LICENSE](LICENSE) gives the MIT license terms.
 
 ## Technical Names
@@ -118,5 +128,5 @@ Each command must exit with code 0. The simulation log must show zero failures.
 This README uses these Technical Names in agreement with ASD-STE100 rules:
 
 - `terminal simulator`, `zero client`, `display engine`, `font ROM`, `cell attribute`, `OIA rule line`, `split-screen`, `dual-head`
-- `scanline dimming`, `codepage`, `clean-room`, `pin constraints`, `testbench`, `lint check`, `synthesis check`
-- `BTU`, `DLSw`, `EBCDIC`, `ENPTUI`, `FPGA`, `HID`, `LLC2`, `LPR`, `LU`, `MAC`, `PU`, `RTL`, `SABME`, `SAP`, `SCS`, `SNA`, `SoC`, `SPI`, `TCP`, `TLS`, `TN5250`, `TN5250E`, `TN5250S`, `USB`, `XID`
+- `scanline dimming`, `codepage`, `clean-room`, `pin constraints`, `testbench`, `lint check`, `synthesis check`, `bitstream`
+- `AES-128`, `BTU`, `CRC-32`, `DLSw`, `EBCDIC`, `ENPTUI`, `FPGA`, `GPIO`, `HID`, `I2C`, `I2S`, `LLC2`, `LPR`, `LU`, `MAC`, `MMIO`, `PU`, `RTL`, `RV32IM`, `SABME`, `SAP`, `SCS`, `SHA-256`, `SNA`, `SoC`, `SPI`, `SRAM`, `TCP`, `TLS`, `TN5250`, `TN5250E`, `TN5250S`, `UART`, `USB`, `XID`

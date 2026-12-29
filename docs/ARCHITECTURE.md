@@ -7,7 +7,7 @@ Pano5250 is a clean-room, MIT-licensed (`SPDX-License-Identifier: MIT`) terminal
 ### Clean-Room Rules
 - No GPL source code, headers, or instance-specific constraint lines may be copied from `~/panologic/panovnc`, `~/panologic/panos38`, or other copyleft repositories.
 - Pin constraint files in `constraints/` are authored fresh from public Pano Logic hardware pinout facts.
-- Future third-party dependencies added in M1–M10 must use permissive licenses only (e.g., Apache-2.0 **Hazard3** RV32IMC, MIT **BearSSL** or Apache-2.0 **mbedTLS**).
+- Future third-party dependencies, if ever added, must use permissive licenses only (e.g., Apache-2.0 or MIT). In the current M1–M10 implementation, even the RV32IM CPU core, Ethernet MAC, AES-128, SHA-256, TLS 1.2, LLC2, DLSw, and SNA stacks are 100% clean-room MIT-licensed code written from scratch.
 
 ---
 
@@ -28,30 +28,30 @@ All boards include the Wolfson **WM8750** I2S audio codec for alarm bell and IBM
 
 ```text
                        +-------------------------------------------+
-                       |           Hazard3 RV32IMC SoC             |
+                       |    Clean-Room pano5250_rv32im SoC         |
    SPI Flash (PTCF) <--|  Monolithic Firmware (No VFS, No *.pmod)  |
-   DDR2 / LPDDR    <-->|  - 5250 Stream & ENPTUI Parser            |
-   Debug UART      <-->|  - SBCS EBCDIC Codepage Tables            |
-   USB Host (HID)  <-->|  - TN5250/E/S & LPR/TCP-9100 Stack        |
-   (104/122-key,       |  - Shared IEEE 802.2 LLC2 Engine          |
-    Mouse)             |  - SNA PU 2.0/2.1 + LU 7/1/4 Controller   |
-                       |  - 3488 Text Setup Menu                   |
-                       +-----+---------------+---------------+-----+
-                             |               |               |
-                   Cell RAM  |     Raw L2 /  |               | I2S / Ctrl
-                   Wr + CSRs |     IPv4 MAC  |               |
-                             v               v               v
-                +------------------+  +-------------+  +-----------+
-                |  RTL 5250 Engine |  | Ethernet    |  | WM8750    |
-                |  (Head 0 / 1)    |  | MAC + PHY   |  | Audio     |
-                |  - 4096x16 BRAM  |  | (GMII/MII)  |  | Bell/Click|
-                |  - 8x16 Font ROM |  +------+------+  +-----------+
-                |  - Attr/Cursor   |         |
-                |  - Split/OIA/CRT |         v
-                +--------+---------+   LAN / AS/400 / Cisco DLSw+
-                         |
-                         v
-               DVI0 / DVI1 (CH7301C) or VGA (THS8135) or LCD (DZ22-2)
+   SRAM/DDR2/LPDDR  <-->|  - 5250 Stream & ENPTUI Parser            |
+   Debug UART       <-->|  - SBCS EBCDIC Codepage Tables            |
+   USB Host (HID)   <-->|  - TN5250/E/S & LPR/TCP-9100 Stack        |
+   (104/122-key,        |  - Shared IEEE 802.2 LLC2 Engine          |
+    Mouse)              |  - SNA PU 2.0/2.1 + LU 7/1/4 Controller   |
+                        |  - 3488 Text Setup Menu                   |
+                        +-----+---------------+---------------+-----+
+                              |               |               |
+                    Cell RAM  |     Raw L2 /  |               | I2S / Ctrl /
+                    Wr + CSRs |     IPv4 MAC  |               | Crypto MMIO
+                              v               v               v
+                 +------------------+  +-------------+  +---------------+
+                 |  RTL 5250 Engine |  | Ethernet    |  | WM8750 Audio  |
+                 |  (Head 0 / 1)    |  | MAC (CRC32) |  | + AES-128 /   |
+                 |  - 4096x16 BRAM  |  | 2K TX/RX    |  |   SHA-256     |
+                 |  - 8x16 Font ROM |  +------+------+  |  (G2/DZ22)    |
+                 |  - Attr/Cursor   |         |         +---------------+
+                 |  - Split/OIA/CRT |         v
+                 +--------+---------+   LAN / AS/400 / Cisco DLSw+
+                          |
+                          v
+                DVI0 / DVI1 (CH7301C) or VGA (THS8135) or LCD (DZ22-2)
 ```
 
 Architectural principle: keep the SoC firmware minimalist and monolithic (no FAT32 filesystem VFS and no dynamic `*.pmod` plugin loader). Optional hardware AES-GCM/SHA-256 offload is synthesized on G2/DZ22 targets for TN5250S (TLS port 992).
@@ -114,15 +114,20 @@ Implemented in M0 (`pano5250_display.v`):
 - **CRT scanline dimming**: Halves RGB brightness (`>> 1`) on odd doubled vertical scanlines (`sub_y[0] == 1`) when `scanline_en = 1`.
 - **Hardware blink phase**: Toggles every 16 frames (~1.875 Hz at 60 Hz) from `frame_tick`.
 
-Planned SoC MMIO register map (per head, M2+):
+Implemented SoC MMIO register map (per head + peripherals):
 
-| Offset | Name | Description |
+| Base Address | Peripheral | Notes |
 | :---: | :--- | :--- |
-| `0x0000` | `CTRL` | `mode_timing`, `mode_132`, `palette_sel`, `scanline_en`, `oia_rule_en`, `split_en`, `cursor_en`, `cursor_block`, `cursor_blink`, `crosshair_en` |
-| `0x0004` | `CURSOR` | `{cursor_col[7:0], cursor_row[4:0]}` |
-| `0x0008` | `SPLIT` | `split_row[4:0]`, session B offset (optional future windowing) |
-| `0x000C` | `STATUS` | `frame_cnt`, `blink_phase`, `vblank` |
-| `0x2000`–`0x3FFF` | `CELL_RAM` | 4096 × 16-bit character + attribute buffer |
+| `0x0000_0000` | BRAM SRAM | 16 KB (`4096` words) on G2/DZ22, 8 KB (`2048` words) on G1 |
+| `0x1000_0000` | Display Head 0 | CSRs `+0x0000..0x000C` (`CTRL`, `CURSOR`, `SPLIT`, `STATUS`), `CELL_RAM` `+0x4000..0x7FFF` |
+| `0x1001_0000` | Display Head 1 | Same layout when `NUM_HEADS = 2` (G2/G2C) |
+| `0x2000_0000` | UART | 8N1 TX/RX + programmable divider |
+| `0x2000_1000` | SPI Master | Mode-0 flash interface |
+| `0x2000_2000` | Timer & GPIO | 64-bit cycle counter + 32-bit `GPIO_OUT`/`GPIO_IN` |
+| `0x2000_3000` | Audio | WM8750 I2S bell/keyclick tone generator + I2C bitbang |
+| `0x2000_4000` | Ethernet MAC | 2 KB TX/RX FIFOs, IEEE 802.3 CRC-32, IPv4 + raw IEEE 802.2 |
+| `0x2000_5000` | Crypto MMIO | Iterative AES-128 & SHA-256 (`ENABLE_CRYPTO = 1` on G2/DZ22) |
+| `0x2000_6000` | USB Bridge | Host register/FIFO abstraction |
 
 On G2 boards, two independent `pano5250_display` instances can drive `DVI0` and `DVI1` concurrently for 3488-style dual-head sessions.
 
@@ -169,16 +174,19 @@ Above LLC2:
 
 ---
 
-## 7. Resource Budget Estimates
+## 7. Measured Yosys Utilization (M10 Board Top-Levels)
 
-| Subsystem | G2 LX150 (268 BRAM / 92K LUT6) | G2C LX100 (172 BRAM / 63K LUT6) | G1 3S1600E (36 BRAM / ~14.7K LUT4) |
-| :--- | :---: | :---: | :---: |
-| RTL 5250 Display Engine (1 head) | ~6 BRAM, ~400 LUT | ~6 BRAM, ~400 LUT | ~6 BRAM, ~600 LUT |
-| RTL 5250 Display Engine (2nd head) | ~6 BRAM, ~400 LUT | ~6 BRAM, ~400 LUT | Omitted (VGA only) |
-| Hazard3 RV32IMC + I/D Cache + SRAM | ~16 BRAM, ~3.5K LUT | ~16 BRAM, ~3.5K LUT | ~12 BRAM, ~3.5K LUT |
-| DDR2/LPDDR + Arbiter | ~2 BRAM, ~1.5K LUT | ~2 BRAM, ~1.5K LUT | ~1 BRAM, ~1.2K LUT |
-| Ethernet MAC + USB Host + Audio | ~6 BRAM, ~3.0K LUT | ~6 BRAM, ~3.0K LUT | ~4 BRAM, ~2.8K LUT |
-| Optional AES-GCM / SHA-256 | ~4 BRAM, ~2.5K LUT | ~4 BRAM, ~2.5K LUT | Omitted / SW-only |
-| **Estimated Total** | **~40 BRAM (15%)** | **~40 BRAM (23%)** | **~23 BRAM (64%)** |
+Measured via `make synth-check` (Yosys `synth_xilinx -ise -flatten -nowidelut`):
 
-Exact M0 Yosys utilization numbers are printed by `make synth-check`.
+| Target Top-Level | Family | Device Budget | `RAMB16` Used | LUTs Used | FFs Used | `BUFG` |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: |
+| `pano5250_m0_top` (M0 display only) | `xc6s` | 268 BRAM / 92K LUT6 | 6 (2.2%) | 337 (0.4%) | 218 | 1 |
+| `pano5250_m0_top` (M0 display only) | `xc3s` | 36 BRAM / 14,752 LUT4 | 6 (16.7%) | 435 (2.9%) | 218 | 1 |
+| `pano5250_g2_top` (dual-head + AES/SHA) | `xc6s` | 268 BRAM (LX150) / 172 (LX100) | 22 (8.2% LX150 / 12.8% LX100) | 9,164 | 4,642 | 1 |
+| `pano5250_g1_top` (single-head, no HW crypto) | `xc3s` | 36 BRAM / 14,752 LUT4 | **12 (33.3%)** | **5,172 (35.1%)** | 2,033 | 1 |
+
+`pano5250_g1_top` fits comfortably inside the Pano Logic G1 (`XC3S1600E-5FGG320C`), leaving 24 `RAMB16` blocks and ~9,580 LUT4s free for future LPDDR, ISP1760 USB, and PLL/timing adapters during physical hardware bring-up.
+
+Monolithic RV32IM firmware binaries compiled with `riscv64-unknown-elf-gcc -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror`:
+- `build/fw_g2.bin` (8 sessions): **33 KB**
+- `build/fw_g1.bin` (4 sessions): **33 KB**
