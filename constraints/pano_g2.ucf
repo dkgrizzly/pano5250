@@ -7,7 +7,7 @@ CONFIG VCCAUX = "2.5";
 # 125 MHz reference clock from Marvell 88E1119R PHY
 NET "osc_clk" TNM_NET = "osc_clk";
 TIMESPEC "TS_osc_clk" = PERIOD "osc_clk" 8.000 ns HIGH 50%;
-NET "osc_clk" LOC = Y13 | IOSTANDARD = LVCMOS33;
+NET "osc_clk" LOC = Y13 | IOSTANDARD = LVCMOS33 | CLOCK_DEDICATED_ROUTE = FALSE;
 
 # Pushbutton (active low) and RGB status LEDs (active high)
 NET "button"    LOC = H12 | IOSTANDARD = LVCMOS33 | PULLUP;
@@ -31,7 +31,7 @@ NET "eth_int_n"   LOC = AA4  | IOSTANDARD = LVCMOS33;
 NET "eth_mdc"     LOC = AB6  | IOSTANDARD = LVCMOS33;
 NET "eth_mdio"    LOC = AA2  | IOSTANDARD = LVCMOS33;
 NET "eth_gtx_clk" LOC = AA12 | IOSTANDARD = LVCMOS33 | SLEW = FAST;
-NET "eth_txc"     LOC = Y11  | IOSTANDARD = LVCMOS33 | CLOCK_DEDICATED_ROUTE = FALSE;
+NET "eth_txc"     LOC = Y11  | IOSTANDARD = LVCMOS33; # CLOCK_DEDICATED_ROUTE=FALSE enabled in H2
 NET "eth_txen"    LOC = AA8  | IOSTANDARD = LVCMOS33 | SLEW = FAST;
 NET "eth_txer"    LOC = AB8  | IOSTANDARD = LVCMOS33 | SLEW = FAST;
 NET "eth_txd[0]"  LOC = AB2  | IOSTANDARD = LVCMOS33 | SLEW = FAST;
@@ -56,10 +56,11 @@ NET "eth_rxd[7]"  LOC = Y9   | IOSTANDARD = LVCMOS33;
 NET "eth_col"     LOC = V7   | IOSTANDARD = LVCMOS33;
 NET "eth_crs"     LOC = W4   | IOSTANDARD = LVCMOS33;
 
-NET "eth_txc" TNM_NET = "eth_txc";
-TIMESPEC "TS_eth_txc" = PERIOD "eth_txc" 40.000 ns HIGH 50%;
-NET "eth_rxc" TNM_NET = "eth_rxc";
-TIMESPEC "TS_eth_rxc" = PERIOD "eth_rxc" 8.000 ns HIGH 50%;
+# Enabled when GMII/MII clock domains are wired (Phase H2):
+# NET "eth_txc" TNM_NET = "eth_txc";
+# TIMESPEC "TS_eth_txc" = PERIOD "eth_txc" 40.000 ns HIGH 50%;
+# NET "eth_rxc" TNM_NET = "eth_rxc";
+# TIMESPEC "TS_eth_rxc" = PERIOD "eth_rxc" 8.000 ns HIGH 50%;
 
 # DDR2 SDRAM Bank A (64 MB, MT47H32M16)
 NET "ddr2a_ck_p"     LOC = H20 | IOSTANDARD = DIFF_SSTL18_II;
@@ -172,8 +173,9 @@ NET "usb_reset"    LOC = C9  | IOSTANDARD = LVCMOS33;
 NET "uhub_reset_n" LOC = W11 | IOSTANDARD = LVCMOS33;
 NET "uhub_clkin"   LOC = W12 | IOSTANDARD = LVCMOS33;
 
-NET "ulpi_clk" TNM_NET = "ulpi_clk";
-TIMESPEC "TS_ulpi_clk" = PERIOD "ulpi_clk" 16.666 ns HIGH 50%;
+# Enabled when ULPI USB host is wired:
+# NET "ulpi_clk" TNM_NET = "ulpi_clk";
+# TIMESPEC "TS_ulpi_clk" = PERIOD "ulpi_clk" 16.666 ns HIGH 50%;
 
 # Audio codec (Wolfson WM8750)
 NET "audio_scl"    LOC = U17  | IOSTANDARD = LVCMOS33;
@@ -229,3 +231,9 @@ NET "dvi1_hsync"    LOC = AB15 | IOSTANDARD = LVCMOS33;
 NET "dvi1_vsync"    LOC = T16  | IOSTANDARD = LVCMOS33;
 NET "dvi1_de"       LOC = AB16 | IOSTANDARD = LVCMOS33;
 NET "dvi1_reset_n"  LOC = W18  | IOSTANDARD = LVCMOS33;
+
+# Asynchronous CDC crossings between SoC clock and pixel clock
+NET "u_clk_dvi.sys_raw" TNM_NET = "tnm_sys_clk";
+NET "u_clk_dvi.pix_raw" TNM_NET = "tnm_pix_clk";
+TIMESPEC "TS_cdc_sys_to_pix" = FROM "tnm_sys_clk" TO "tnm_pix_clk" TIG;
+TIMESPEC "TS_cdc_pix_to_sys" = FROM "tnm_pix_clk" TO "tnm_sys_clk" TIG;
