@@ -68,6 +68,11 @@ test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
 
+test-m9: dirs
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ebcdic/codepages.c fw/ds5250/ds5250.c fw/print/scs_print.c fw/sna/llc2.c fw/sna/dlsw.c fw/sna/sna_controller.c tests/test_m9_sna.c -o $(BUILD_DIR)/test_m9_sna
+	$(BUILD_DIR)/test_m9_sna
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/sna/sna_controller.c -o $(BUILD_DIR)/sna_controller.o
+
 test-m8: dirs
 	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/sna/llc2.c fw/sna/dlsw.c tests/test_m8_llc2_dlsw.c -o $(BUILD_DIR)/test_m8_llc2_dlsw
 	$(BUILD_DIR)/test_m8_llc2_dlsw
