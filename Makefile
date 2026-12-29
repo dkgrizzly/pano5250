@@ -68,6 +68,12 @@ test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
 
+test-m8: dirs
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/sna/llc2.c fw/sna/dlsw.c tests/test_m8_llc2_dlsw.c -o $(BUILD_DIR)/test_m8_llc2_dlsw
+	$(BUILD_DIR)/test_m8_llc2_dlsw
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/sna/llc2.c -o $(BUILD_DIR)/llc2.o
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/sna/dlsw.c -o $(BUILD_DIR)/dlsw.o
+
 test-m7: dirs
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m7_crypto.vvp rtl/crypto/pano5250_aes128.v rtl/crypto/pano5250_sha256.v sim/tb_pano5250_m7_crypto.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m7_crypto.vvp
