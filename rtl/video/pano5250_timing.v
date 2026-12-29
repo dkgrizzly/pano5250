@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// Pano5250 — VESA display timing generator (1280x1024@60Hz / 1680x1050@60Hz)
+
+module pano5250_timing (
+    input  wire        clk,
+    input  wire        rst,
+    input  wire        mode_timing, // 0: 1280x1024@60Hz, 1: 1680x1050@60Hz
+    output reg  [11:0] h_cnt,
+    output reg  [11:0] v_cnt,
+    output reg         hsync,
+    output reg         vsync,
+    output reg         de,
+    output reg         frame_tick
+);
+
+    // 1280x1024@60Hz (108.00 MHz pixel clock, +H / +V)
+    localparam [11:0] H1280_ACT   = 12'd1280;
+    localparam [11:0] H1280_FP    = 12'd48;
+    localparam [11:0] H1280_SYNC  = 12'd112;
+    localparam [11:0] H1280_TOTAL = 12'd1688;
+    localparam [11:0] V1024_ACT   = 12'd1024;
+    localparam [11:0] V1024_FP    = 12'd1;
+    localparam [11:0] V1024_SYNC  = 12'd3;
+    localparam [11:0] V1024_TOTAL = 12'd1066;
+
+    // 1680x1050@60Hz (146.25 MHz pixel clock, -H / +V)
+    localparam [11:0] H1680_ACT   = 12'd1680;
+    localparam [11:0] H1680_FP    = 12'd104;
+    localparam [11:0] H1680_SYNC  = 12'd176;
+    localparam [11:0] H1680_TOTAL = 12'd2240;
+    localparam [11:0] V1050_ACT   = 12'd1050;
+    localparam [11:0] V1050_FP    = 12'd3;
+    localparam [11:0] V1050_SYNC  = 12'd6;
+    localparam [11:0] V1050_TOTAL = 12'd1089;
+
+    wire [11:0] h_act      = mode_timing ? H1680_ACT   : H1280_ACT;
+    wire [11:0] h_sync_s   = mode_timing ? (H1680_ACT + H1680_FP)
+                                         : (H1280_ACT + H1280_FP);
+    wire [11:0] h_sync_e   = mode_timing ? (H1680_ACT + H1680_FP + H1680_SYNC)
+                                         : (H1280_ACT + H1280_FP + H1280_SYNC);
+    wire [11:0] h_total    = mode_timing ? H1680_TOTAL : H1280_TOTAL;
+
+    wire [11:0] v_act      = mode_timing ? V1050_ACT   : V1024_ACT;
+    wire [11:0] v_sync_s   = mode_timing ? (V1050_ACT + V1050_FP)
+                                         : (V1024_ACT + V1024_FP);
+    wire [11:0] v_sync_e   = mode_timing ? (V1050_ACT + V1050_FP + V1050_SYNC)
+                                         : (V1024_ACT + V1024_FP + V1024_SYNC);
+    wire [11:0] v_total    = mode_timing ? V1050_TOTAL : V1024_TOTAL;
+
+    wire h_sync_active = (h_cnt >= h_sync_s) && (h_cnt < h_sync_e);
+    wire v_sync_active = (v_cnt >= v_sync_s) && (v_cnt < v_sync_e);
+
+    always @(posedge clk) begin
+        if (rst) begin
+            h_cnt      <= 12'd0;
+            v_cnt      <= 12'd0;
+            hsync      <= 1'b0;
+            vsync      <= 1'b0;
+            de         <= 1'b0;
+            frame_tick <= 1'b0;
+        end else begin
+            frame_tick <= 1'b0;
+
+            if (h_cnt == h_total - 12'd1) begin
+                h_cnt <= 12'd0;
+                if (v_cnt == v_total - 12'd1) begin
+                    v_cnt <= 12'd0;
+                end else begin
+                    v_cnt <= v_cnt + 12'd1;
+                    if (v_cnt == v_act - 12'd1)
+                        frame_tick <= 1'b1;
+                end
+            end else begin
+                h_cnt <= h_cnt + 12'd1;
+            end
+
+            // Registered sync and data-enable aligned to current counters
+            hsync <= mode_timing ? ~h_sync_active : h_sync_active;
+            vsync <= v_sync_active;
+            de    <= (h_cnt < h_act) && (v_cnt < v_act);
+        end
+    end
+
+endmodule

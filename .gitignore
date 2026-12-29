@@ -1,0 +1,30 @@
+# Build outputs
+build/
+*.vcd
+*.vvp
+*.log
+
+# FPGA tool outputs
+*.edif
+*.ngd
+*.ngm
+*.ncd
+*.pcf
+*.bit
+*.bin
+*.twr
+*.bgn
+*.drc
+*.mrp
+*.pad
+*.par
+*.unroutes
+*.xpi
+*.xrpt
+_xmsgs/
+xlnx_auto_0_xdb/
+
+# Python caches
+__pycache__/
+.pytest_cache/
+*.pyc
