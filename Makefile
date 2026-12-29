@@ -7,25 +7,39 @@ IVERILOG  ?= iverilog
 VVP       ?= vvp
 VERILATOR ?= verilator
 YOSYS     ?= yosys
+RV_GCC    ?= riscv64-unknown-elf-gcc
+RV_OBJCPY ?= riscv64-unknown-elf-objcopy
+HOST_CC   ?= gcc
 
 BUILD_DIR := build
 FONT_HEX  := $(BUILD_DIR)/font_8x16.hex
+FW_M1_HEX := $(BUILD_DIR)/fw_m1.hex
 
 VIDEO_RTL := \
 	rtl/video/pano5250_timing.v \
 	rtl/video/pano5250_font_rom.v \
 	rtl/video/pano5250_display.v
 
+SOC_RTL := \
+	$(VIDEO_RTL) \
+	rtl/cpu/pano5250_rv32im.v \
+	rtl/periph/pano5250_uart.v \
+	rtl/periph/pano5250_spi.v \
+	rtl/periph/pano5250_timer.v \
+	rtl/soc/pano5250_soc.v
+
 TOP_RTL := \
 	$(VIDEO_RTL) \
 	rtl/top/pano5250_m0_top.v
 
-.PHONY: help dirs font test-m0 lint synth-g2 synth-g1 synth-check clean
+.PHONY: help dirs font fw-m1 test-m0 test-m1 lint synth-g2 synth-g1 synth-check clean
 
 help:
 	@echo "Pano5250 Makefile targets:"
 	@echo "  font         Generate build/font_8x16.hex (256 glyphs x 16 rows)"
+	@echo "  fw-m1        Compile bare-metal RV32IM M1 self-test firmware"
 	@echo "  test-m0      Run self-checking Icarus Verilog M0 testbench"
+	@echo "  test-m1      Run self-checking Icarus Verilog M1 SoC testbench"
 	@echo "  lint         Run Verilator --lint-only -Wall across all RTL"
 	@echo "  synth-g2     Yosys xc6s synthesis check (G2 / G2C / DZ22-2)"
 	@echo "  synth-g1     Yosys xc3s synthesis check (G1 XC3S1600E)"
@@ -38,12 +52,23 @@ dirs:
 font: dirs
 	$(PYTHON) tools/gen_font_rom.py -o $(FONT_HEX)
 
+fw-m1: dirs
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -ffreestanding -nostdlib \
+		-Ifw/include -T fw/boot/link.ld fw/boot/start.S fw/boot/m1_selftest.c -o $(BUILD_DIR)/fw_m1.elf
+	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_m1.elf $(BUILD_DIR)/fw_m1.bin
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_m1.bin -o $(FW_M1_HEX) --words 4096
+
 test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
 
-lint: font
+test-m1: font fw-m1
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m1.vvp $(SOC_RTL) sim/tb_pano5250_m1.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_m1.vvp
+
+lint: font fw-m1
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_m0_top $(TOP_RTL)
+	$(VERILATOR) --lint-only -Wall --top-module pano5250_soc $(SOC_RTL)
 	@echo "Verilator lint PASS"
 
 synth-g2: font

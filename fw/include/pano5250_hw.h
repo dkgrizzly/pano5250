@@ -1,0 +1,88 @@
+/* SPDX-License-Identifier: MIT */
+/* Pano5250 — Hardware MMIO Register Definitions */
+
+#ifndef PANO5250_HW_H
+#define PANO5250_HW_H
+
+#include <stdint.h>
+
+#define PANO5250_REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
+
+/* Display Head 0 and Head 1 */
+#define DISP0_BASE          0x10000000u
+#define DISP1_BASE          0x10010000u
+#define DISP_CTRL(base)     PANO5250_REG32((base) + 0x0000u)
+#define DISP_CURSOR(base)   PANO5250_REG32((base) + 0x0004u)
+#define DISP_SPLIT(base)    PANO5250_REG32((base) + 0x0008u)
+#define DISP_STATUS(base)   PANO5250_REG32((base) + 0x000Cu)
+#define DISP_CELL_RAM(base) ((volatile uint32_t *)(uintptr_t)((base) + 0x4000u))
+
+/* Display CTRL bits */
+#define DISP_CTRL_TIMING_1680  (1u << 0)
+#define DISP_CTRL_MODE_132     (1u << 1)
+#define DISP_CTRL_PAL_SHIFT    2u
+#define DISP_CTRL_SCANLINE     (1u << 4)
+#define DISP_CTRL_OIA_RULE     (1u << 5)
+#define DISP_CTRL_SPLIT_EN     (1u << 6)
+#define DISP_CTRL_CURSOR_EN    (1u << 7)
+#define DISP_CTRL_CURSOR_BLK   (1u << 8)
+#define DISP_CTRL_CURSOR_BLINK (1u << 9)
+
+/* UART */
+#define UART_BASE           0x20000000u
+#define UART_TXDATA         PANO5250_REG32(UART_BASE + 0x00u)
+#define UART_RXDATA         PANO5250_REG32(UART_BASE + 0x04u)
+#define UART_STATUS         PANO5250_REG32(UART_BASE + 0x08u)
+#define UART_DIV            PANO5250_REG32(UART_BASE + 0x0Cu)
+#define UART_ST_TX_BUSY     (1u << 0)
+#define UART_ST_RX_VALID    (1u << 1)
+
+/* SPI Master */
+#define SPI_BASE            0x20001000u
+#define SPI_CTRL            PANO5250_REG32(SPI_BASE + 0x00u)
+#define SPI_DATA            PANO5250_REG32(SPI_BASE + 0x04u)
+#define SPI_STATUS          PANO5250_REG32(SPI_BASE + 0x08u)
+#define SPI_DIV             PANO5250_REG32(SPI_BASE + 0x0Cu)
+#define SPI_ST_BUSY         (1u << 0)
+
+/* Timer & GPIO */
+#define TIMER_BASE          0x20002000u
+#define TIMER_CYCLES_LO     PANO5250_REG32(TIMER_BASE + 0x00u)
+#define TIMER_CYCLES_HI     PANO5250_REG32(TIMER_BASE + 0x04u)
+#define TIMER_GPIO_OUT      PANO5250_REG32(TIMER_BASE + 0x08u)
+#define TIMER_GPIO_IN       PANO5250_REG32(TIMER_BASE + 0x0Cu)
+
+/* Audio (M2) */
+#define AUDIO_BASE          0x20003000u
+#define AUDIO_CTRL          PANO5250_REG32(AUDIO_BASE + 0x00u)
+#define AUDIO_TONE_DIV      PANO5250_REG32(AUDIO_BASE + 0x04u)
+#define AUDIO_DURATION      PANO5250_REG32(AUDIO_BASE + 0x08u)
+#define AUDIO_I2C_GPIO      PANO5250_REG32(AUDIO_BASE + 0x0Cu)
+
+/* Ethernet MAC (M4) */
+#define ETH_BASE            0x20004000u
+#define ETH_CTRL            PANO5250_REG32(ETH_BASE + 0x00u)
+#define ETH_STATUS          PANO5250_REG32(ETH_BASE + 0x04u)
+#define ETH_TX_DATA         PANO5250_REG32(ETH_BASE + 0x08u)
+#define ETH_TX_CTRL         PANO5250_REG32(ETH_BASE + 0x0Cu)
+#define ETH_RX_DATA         PANO5250_REG32(ETH_BASE + 0x10u)
+#define ETH_RX_LEN          PANO5250_REG32(ETH_BASE + 0x14u)
+
+/* Crypto Accelerator (M7: AES-128 & SHA-256) */
+#define CRYPTO_BASE         0x20005000u
+#define AES_KEY(i)          PANO5250_REG32(CRYPTO_BASE + 0x00u + ((uint32_t)(i) * 4u))
+#define AES_IN(i)           PANO5250_REG32(CRYPTO_BASE + 0x10u + ((uint32_t)(i) * 4u))
+#define AES_OUT(i)          PANO5250_REG32(CRYPTO_BASE + 0x20u + ((uint32_t)(i) * 4u))
+#define AES_CTRL            PANO5250_REG32(CRYPTO_BASE + 0x30u)
+#define SHA_MSG(i)          PANO5250_REG32(CRYPTO_BASE + 0x40u + ((uint32_t)(i) * 4u))
+#define SHA_HASH(i)         PANO5250_REG32(CRYPTO_BASE + 0x80u + ((uint32_t)(i) * 4u))
+#define SHA_CTRL            PANO5250_REG32(CRYPTO_BASE + 0xA0u)
+
+/* USB Bridge (M3) */
+#define USB_BASE            0x20006000u
+#define USB_CTRL            PANO5250_REG32(USB_BASE + 0x00u)
+#define USB_STATUS          PANO5250_REG32(USB_BASE + 0x04u)
+#define USB_TX_DATA         PANO5250_REG32(USB_BASE + 0x08u)
+#define USB_RX_DATA         PANO5250_REG32(USB_BASE + 0x0Cu)
+
+#endif /* PANO5250_HW_H */

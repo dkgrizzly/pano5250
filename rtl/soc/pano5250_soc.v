@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: MIT
+// Pano5250 — Clean-room RV32IM SoC (M1 base: CPU, SRAM, UART, SPI, Timer, Display)
+//
+// Memory map:
+//   0x0000_0000 .. SRAM_BYTES-1   Synchronous BRAM SRAM (boot code + data)
+//   0x1000_0000 .. 0x1000_5FFF    Display Head 0 CSRs (+0x0000) & Cell RAM (+0x2000)
+//   0x1001_0000 .. 0x1001_5FFF    Display Head 1 (when NUM_HEADS == 2)
+//   0x2000_0000 .. 0x2000_000F    UART
+//   0x2000_1000 .. 0x2000_100F    SPI master
+//   0x2000_2000 .. 0x2000_200F    Timer and GPIO
+
+module pano5250_soc #(
+    parameter        BOOT_HEX   = "build/fw_m1.hex",
+    parameter        FONT_HEX   = "build/font_8x16.hex",
+    parameter        SRAM_WORDS = 4096,   // 16 KB (G2) or 2048 = 8 KB (G1)
+    parameter        SRAM_AW    = 12,     // log2(SRAM_WORDS)
+    parameter        NUM_HEADS  = 2,
+    parameter [15:0] UART_DIV   = 16'd434
+) (
+    input  wire        clk,
+    input  wire        pix_clk,
+    input  wire        rst,
+
+    // UART
+    output wire        uart_txd,
+    input  wire        uart_rxd,
+
+    // SPI flash
+    output wire        spi_cs_n,
+    output wire        spi_clk,
+    output wire        spi_mosi,
+    input  wire        spi_miso,
+
+    // GPIO
+    output wire [31:0] gpio_out,
+    input  wire [31:0] gpio_in,
+
+    // Display Head 0
+    output wire [7:0]  d0_r,
+    output wire [7:0]  d0_g,
+    output wire [7:0]  d0_b,
+    output wire        d0_hsync,
+    output wire        d0_vsync,
+    output wire        d0_de,
+
+    // Display Head 1 (unused when NUM_HEADS == 1)
+    output wire [7:0]  d1_r,
+    output wire [7:0]  d1_g,
+    output wire [7:0]  d1_b,
+    output wire        d1_hsync,
+    output wire        d1_vsync,
+    output wire        d1_de,
+
+    // Status
+    output wire        cpu_halted,
+    output wire [31:0] cpu_pc
+);
+
+    // ------------------------------------------------------------------
+    // 1. CPU & bus
+    // ------------------------------------------------------------------
+    wire        mem_valid;
+    wire [31:0] mem_addr;
+    wire [31:0] mem_wdata;
+    wire [3:0]  mem_wstrb;
+    reg  [31:0] mem_rdata;
+    wire        mem_ready;
+
+    pano5250_rv32im u_cpu (
+        .clk       (clk),
+        .rst       (rst),
+        .mem_valid (mem_valid),
+        .mem_addr  (mem_addr),
+        .mem_wdata (mem_wdata),
+        .mem_wstrb (mem_wstrb),
+        .mem_rdata (mem_rdata),
+        .mem_ready (mem_ready),
+        .halted    (cpu_halted),
+        .dbg_pc    (cpu_pc)
+    );
+
+    wire bus_we = |mem_wstrb;
+
+    wire sel_sram  = mem_valid && (mem_addr[31:28] == 4'h0);
+    wire sel_disp0 = mem_valid && (mem_addr[31:16] == 16'h1000);
+    wire sel_disp1 = mem_valid && (mem_addr[31:16] == 16'h1001) && (NUM_HEADS == 2);
+    wire sel_uart  = mem_valid && (mem_addr[31:12] == 20'h20000);
+    wire sel_spi   = mem_valid && (mem_addr[31:12] == 20'h20001);
+    wire sel_timer = mem_valid && (mem_addr[31:12] == 20'h20002);
+
+    // ------------------------------------------------------------------
+    // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
+    // ------------------------------------------------------------------
+    reg [31:0] sram [0:SRAM_WORDS-1];
+    reg [31:0] sram_rdata;
+    reg        sram_ready_r;
+
+    initial begin
+        $readmemh(BOOT_HEX, sram);
+    end
+
+    wire [SRAM_AW-1:0] sram_waddr = mem_addr[SRAM_AW+1:2];
+
+    always @(posedge clk) begin
+        if (sel_sram) begin
+            if (mem_wstrb[0]) sram[sram_waddr][7:0]   <= mem_wdata[7:0];
+            if (mem_wstrb[1]) sram[sram_waddr][15:8]  <= mem_wdata[15:8];
+            if (mem_wstrb[2]) sram[sram_waddr][23:16] <= mem_wdata[23:16];
+            if (mem_wstrb[3]) sram[sram_waddr][31:24] <= mem_wdata[31:24];
+            sram_rdata <= sram[sram_waddr];
+        end
+        if (rst)
+            sram_ready_r <= 1'b0;
+        else
+            sram_ready_r <= sel_sram && !sram_ready_r;
+    end
+
+    // ------------------------------------------------------------------
+    // 3. Peripherals
+    // ------------------------------------------------------------------
+    wire [31:0] uart_rdata, spi_rdata, timer_rdata;
+
+    pano5250_uart #(
+        .DEFAULT_DIV (UART_DIV)
+    ) u_uart (
+        .clk   (clk),
+        .rst   (rst),
+        .sel   (sel_uart),
+        .addr  (mem_addr[3:0]),
+        .we    (bus_we),
+        .wdata (mem_wdata),
+        .rdata (uart_rdata),
+        .txd   (uart_txd),
+        .rxd   (uart_rxd)
+    );
+
+    pano5250_spi u_spi (
+        .clk      (clk),
+        .rst      (rst),
+        .sel      (sel_spi),
+        .addr     (mem_addr[3:0]),
+        .we       (bus_we),
+        .wdata    (mem_wdata),
+        .rdata    (spi_rdata),
+        .spi_cs_n (spi_cs_n),
+        .spi_clk  (spi_clk),
+        .spi_mosi (spi_mosi),
+        .spi_miso (spi_miso)
+    );
+
+    pano5250_timer u_timer (
+        .clk      (clk),
+        .rst      (rst),
+        .sel      (sel_timer),
+        .addr     (mem_addr[3:0]),
+        .we       (bus_we),
+        .wdata    (mem_wdata),
+        .rdata    (timer_rdata),
+        .gpio_out (gpio_out),
+        .gpio_in  (gpio_in)
+    );
+
+    // ------------------------------------------------------------------
+    // 4. Display Head 0 CSRs and Engine
+    // ------------------------------------------------------------------
+    reg [31:0] d0_ctrl;
+    reg [31:0] d0_cursor;
+    reg [31:0] d0_split;
+    wire       d0_ft;
+
+    wire d0_is_cell = sel_disp0 && (mem_addr[15:14] != 2'b00);
+    wire d0_is_csr  = sel_disp0 && (mem_addr[15:14] == 2'b00);
+
+    always @(posedge clk) begin
+        if (rst) begin
+            d0_ctrl   <= 32'h0000_00A0; // oia_rule_en=1, cursor_en=1
+            d0_cursor <= 32'd0;
+            d0_split  <= 32'd12;
+        end else if (d0_is_csr && bus_we) begin
+            case (mem_addr[3:2])
+                2'd0: d0_ctrl   <= mem_wdata;
+                2'd1: d0_cursor <= mem_wdata;
+                2'd2: d0_split  <= mem_wdata;
+                default: ;
+            endcase
+        end
+    end
+
+    pano5250_display #(
+        .FONT_HEX (FONT_HEX)
+    ) u_disp0 (
+        .pix_clk      (pix_clk),
+        .rst          (rst),
+        .wr_clk       (clk),
+        .wr_en        (d0_is_cell && bus_we),
+        .wr_addr      (mem_addr[13:2]),
+        .wr_data      (mem_wdata[15:0]),
+        .mode_timing  (d0_ctrl[0]),
+        .mode_132     (d0_ctrl[1]),
+        .palette_sel  (d0_ctrl[3:2]),
+        .scanline_en  (d0_ctrl[4]),
+        .oia_rule_en  (d0_ctrl[5]),
+        .split_en     (d0_ctrl[6]),
+        .split_row    (d0_split[4:0]),
+        .cursor_en    (d0_ctrl[7]),
+        .cursor_block (d0_ctrl[8]),
+        .cursor_blink (d0_ctrl[9]),
+        .cursor_row   (d0_cursor[4:0]),
+        .cursor_col   (d0_cursor[15:8]),
+        .rgb_r        (d0_r),
+        .rgb_g        (d0_g),
+        .rgb_b        (d0_b),
+        .hsync_out    (d0_hsync),
+        .vsync_out    (d0_vsync),
+        .de_out       (d0_de),
+        .frame_tick   (d0_ft)
+    );
+
+    reg [31:0] d1_ctrl;
+    reg [31:0] d1_cursor;
+    reg [31:0] d1_split;
+
+    generate
+        if (NUM_HEADS == 2) begin : gen_head1
+            wire d1_ft;
+            wire d1_is_cell = sel_disp1 && (mem_addr[15:14] != 2'b00);
+            wire d1_is_csr  = sel_disp1 && (mem_addr[15:14] == 2'b00);
+
+            always @(posedge clk) begin
+                if (rst) begin
+                    d1_ctrl   <= 32'h0000_00A0;
+                    d1_cursor <= 32'd0;
+                    d1_split  <= 32'd12;
+                end else if (d1_is_csr && bus_we) begin
+                    case (mem_addr[3:2])
+                        2'd0: d1_ctrl   <= mem_wdata;
+                        2'd1: d1_cursor <= mem_wdata;
+                        2'd2: d1_split  <= mem_wdata;
+                        default: ;
+                    endcase
+                end
+            end
+
+            pano5250_display #(
+                .FONT_HEX (FONT_HEX)
+            ) u_disp1 (
+                .pix_clk      (pix_clk),
+                .rst          (rst),
+                .wr_clk       (clk),
+                .wr_en        (d1_is_cell && bus_we),
+                .wr_addr      (mem_addr[13:2]),
+                .wr_data      (mem_wdata[15:0]),
+                .mode_timing  (d1_ctrl[0]),
+                .mode_132     (d1_ctrl[1]),
+                .palette_sel  (d1_ctrl[3:2]),
+                .scanline_en  (d1_ctrl[4]),
+                .oia_rule_en  (d1_ctrl[5]),
+                .split_en     (d1_ctrl[6]),
+                .split_row    (d1_split[4:0]),
+                .cursor_en    (d1_ctrl[7]),
+                .cursor_block (d1_ctrl[8]),
+                .cursor_blink (d1_ctrl[9]),
+                .cursor_row   (d1_cursor[4:0]),
+                .cursor_col   (d1_cursor[15:8]),
+                .rgb_r        (d1_r),
+                .rgb_g        (d1_g),
+                .rgb_b        (d1_b),
+                .hsync_out    (d1_hsync),
+                .vsync_out    (d1_vsync),
+                .de_out       (d1_de),
+                .frame_tick   (d1_ft)
+            );
+            wire _unused_d1 = d1_ft;
+        end else begin : gen_no_head1
+            assign d1_r     = 8'd0;
+            assign d1_g     = 8'd0;
+            assign d1_b     = 8'd0;
+            assign d1_hsync = 1'b0;
+            assign d1_vsync = 1'b0;
+            assign d1_de    = 1'b0;
+        end
+    endgenerate
+
+    // Silence unused frame_tick
+    wire _unused_ft = d0_ft;
+
+    // ------------------------------------------------------------------
+    // 5. Read data & ready mux
+    // ------------------------------------------------------------------
+    assign mem_ready = sel_sram ? sram_ready_r : mem_valid;
+
+    always @(*) begin
+        if (sel_sram)
+            mem_rdata = sram_rdata;
+        else if (sel_uart)
+            mem_rdata = uart_rdata;
+        else if (sel_spi)
+            mem_rdata = spi_rdata;
+        else if (sel_timer)
+            mem_rdata = timer_rdata;
+        else if (sel_disp0) begin
+            case (mem_addr[3:2])
+                2'd0:    mem_rdata = d0_ctrl;
+                2'd1:    mem_rdata = d0_cursor;
+                2'd2:    mem_rdata = d0_split;
+                default: mem_rdata = {31'd0, d0_ft};
+            endcase
+        end else if (sel_disp1) begin
+            case (mem_addr[3:2])
+                2'd0:    mem_rdata = d1_ctrl;
+                2'd1:    mem_rdata = d1_cursor;
+                2'd2:    mem_rdata = d1_split;
+                default: mem_rdata = 32'd0;
+            endcase
+        end else
+            mem_rdata = 32'd0;
+    end
+
+endmodule
