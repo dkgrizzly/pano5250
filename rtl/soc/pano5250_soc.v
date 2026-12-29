@@ -14,8 +14,9 @@ module pano5250_soc #(
     parameter        FONT_HEX   = "build/font_8x16.hex",
     parameter        SRAM_WORDS = 4096,   // 16 KB (G2) or 2048 = 8 KB (G1)
     parameter        SRAM_AW    = 12,     // log2(SRAM_WORDS)
-    parameter        NUM_HEADS  = 2,
-    parameter [15:0] UART_DIV   = 16'd434,
+    parameter        NUM_HEADS     = 2,
+    parameter        ENABLE_CRYPTO = 1,
+    parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
     input  wire        clk,
@@ -112,9 +113,10 @@ module pano5250_soc #(
     wire sel_uart  = mem_valid && (mem_addr[31:12] == 20'h20000);
     wire sel_spi   = mem_valid && (mem_addr[31:12] == 20'h20001);
     wire sel_timer = mem_valid && (mem_addr[31:12] == 20'h20002);
-    wire sel_audio = mem_valid && (mem_addr[31:12] == 20'h20003);
-    wire sel_eth   = mem_valid && (mem_addr[31:12] == 20'h20004);
-    wire sel_usb   = mem_valid && (mem_addr[31:12] == 20'h20006);
+    wire sel_audio  = mem_valid && (mem_addr[31:12] == 20'h20003);
+    wire sel_eth    = mem_valid && (mem_addr[31:12] == 20'h20004);
+    wire sel_crypto = mem_valid && (mem_addr[31:12] == 20'h20005) && (ENABLE_CRYPTO == 1);
+    wire sel_usb    = mem_valid && (mem_addr[31:12] == 20'h20006);
 
     // ------------------------------------------------------------------
     // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
@@ -146,7 +148,7 @@ module pano5250_soc #(
     // ------------------------------------------------------------------
     // 3. Peripherals
     // ------------------------------------------------------------------
-    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata, eth_rdata, usb_rdata;
+    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata, eth_rdata, crypto_rdata, usb_rdata;
 
     pano5250_uart #(
         .DEFAULT_DIV (UART_DIV)
@@ -220,6 +222,22 @@ module pano5250_soc #(
         .rx_dv (eth_rx_dv),
         .rxd   (eth_rxd)
     );
+
+    generate
+        if (ENABLE_CRYPTO == 1) begin : gen_crypto
+            pano5250_crypto_mmio u_crypto (
+                .clk   (clk),
+                .rst   (rst),
+                .sel   (sel_crypto),
+                .addr  (mem_addr[7:0]),
+                .we    (bus_we),
+                .wdata (mem_wdata),
+                .rdata (crypto_rdata)
+            );
+        end else begin : gen_no_crypto
+            assign crypto_rdata = 32'd0;
+        end
+    endgenerate
 
     pano5250_usb_bridge u_usb (
         .clk          (clk),
@@ -380,6 +398,8 @@ module pano5250_soc #(
             mem_rdata = audio_rdata;
         else if (sel_eth)
             mem_rdata = eth_rdata;
+        else if (sel_crypto)
+            mem_rdata = crypto_rdata;
         else if (sel_usb)
             mem_rdata = usb_rdata;
         else if (sel_disp0) begin

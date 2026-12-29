@@ -28,6 +28,9 @@ SOC_RTL := \
 	rtl/periph/pano5250_timer.v \
 	rtl/audio/pano5250_audio.v \
 	rtl/net/pano5250_eth_mac.v \
+	rtl/crypto/pano5250_aes128.v \
+	rtl/crypto/pano5250_sha256.v \
+	rtl/crypto/pano5250_crypto_mmio.v \
 	rtl/periph/pano5250_usb_bridge.v \
 	rtl/soc/pano5250_soc.v
 
@@ -64,6 +67,13 @@ fw-m1: dirs
 test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
+
+test-m7: dirs
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m7_crypto.vvp rtl/crypto/pano5250_aes128.v rtl/crypto/pano5250_sha256.v sim/tb_pano5250_m7_crypto.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_m7_crypto.vvp
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/tls/tls_client.c tests/test_m7_tls.c -o $(BUILD_DIR)/test_m7_tls
+	$(BUILD_DIR)/test_m7_tls
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/tls/tls_client.c -o $(BUILD_DIR)/tls_client.o
 
 test-m6: dirs
 	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ebcdic/codepages.c fw/ds5250/ds5250.c fw/print/scs_print.c fw/tn5250/tn5250.c tests/test_m6_tn5250_print.c -o $(BUILD_DIR)/test_m6_tn5250_print
