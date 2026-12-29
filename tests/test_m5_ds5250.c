@@ -1,0 +1,113 @@
+/* SPDX-License-Identifier: MIT */
+/* Pano5250 — Host unit tests for M5 5250 Data Stream, ENPTUI & Multi-Session */
+
+#include <stdio.h>
+#include <string.h>
+#include "pano5250_sessions.h"
+
+static int fails = 0;
+
+static void check(const char *name, int cond)
+{
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", name);
+        fails++;
+    }
+}
+
+int main(void)
+{
+    session_mgr_t sm;
+    uint16_t cell_ram[4096];
+    uint8_t reply[128];
+    int rlen;
+    ds5250_t *ds;
+
+    session_mgr_init(&sm, DS_MODEL_3488, CP_037);
+    ds = &sm.sessions[0];
+
+    /* 1. Clear Unit + WTD sign-on with input field, ND password field, ENPTUI window + button */
+    {
+        uint8_t stream[] = {
+            0x04, 0x40,                               /* Clear Unit 24x80 */
+            0x04, 0x11, 0x20, 0x04,                   /* WTD: unlock kbd + bell */
+            0x11, 0x01, 0x05, 0xC1, 0xC2, 0xC3,       /* SBA (1,5) "ABC" */
+            0x11, 0x02, 0x02,                         /* SBA (2,2) */
+            0x1D, 0x40, 0x00, 0x24, 0x00, 0x08,       /* SF: 8-byte UL field */
+            0x11, 0x03, 0x02,                         /* SBA (3,2) */
+            0x1D, 0x40, 0x00, 0x27, 0x00, 0x06,       /* SF: 6-byte ND password field */
+            0x13, 0x02, 0x03,                         /* IC (2,3) */
+            0x15, 0x00, 0x07, 0x01, 5, 10, 12, 40,    /* WDSF window */
+            0x15, 0x00, 0x09, 0x02, 10, 15, 20, 0x31, 'O', 'K' /* WDSF button PF1 */
+        };
+        ds5250_process(ds, stream, (uint16_t)sizeof(stream));
+        check("bell pending", ds->bell_pending == 1u);
+        check("field count", ds->field_count == 2u);
+        check("pw non-display", ds->fields[1].non_disp == 1u);
+        check("win active", ds->win_active == 1u);
+        check("btn count", ds->btn_count == 1u);
+    }
+
+    /* 2. Type into field 0 and submit with Enter AID */
+    {
+        pano5250_key_event_t k;
+        k.kind = KEY_ACT_CHAR; k.value = 'U';
+        ds5250_handle_key(ds, k, reply, sizeof(reply));
+        k.value = 'S';
+        ds5250_handle_key(ds, k, reply, sizeof(reply));
+        k.kind = KEY_ACT_AID; k.value = AID_ENTER;
+        rlen = ds5250_handle_key(ds, k, reply, sizeof(reply));
+        check("MDT reply len", rlen == 3 + 3 + 8);
+        check("MDT AID Enter", reply[2] == AID_ENTER);
+        check("MDT char U", pano5250_ebcdic_to_glyph(CP_037, reply[6]) == 'U');
+        check("MDT char S", pano5250_ebcdic_to_glyph(CP_037, reply[7]) == 'S');
+    }
+
+    /* 3. ENPTUI mouse click on OK button emits PF1 AID */
+    rlen = ds5250_handle_mouse_click(ds, 10, 16, reply, sizeof(reply));
+    check("ENPTUI btn click", rlen >= 3 && reply[2] == AID_PF1);
+
+    /* 4. Render to M0 cell RAM and verify glyph + window corner */
+    ds5250_render_to_cells(ds, cell_ram, 0, ds->rows);
+    check("cell 'A' rendered", (cell_ram[4] & 0xFFu) == 'A');
+    check("ENPTUI TL corner", (cell_ram[5 * 80 + 10] & 0xFFu) == 0x82u);
+
+    /* 5. Save/Restore screen */
+    {
+        uint8_t save_cmd[2] = {0x04, 0x02};
+        uint8_t clr_cmd[2]  = {0x04, 0x40};
+        uint8_t rest_cmd[2] = {0x04, 0x12};
+        ds5250_process(ds, save_cmd, 2);
+        ds5250_process(ds, clr_cmd, 2);
+        check("cleared screen", ds->ebcdic[4] == 0x40u);
+        ds5250_process(ds, rest_cmd, 2);
+        check("restored screen", ds->ebcdic[4] == 0xC1u);
+    }
+
+    /* 6. Clear Unit Alternate 27x132 + Query Reply */
+    {
+        uint8_t alt_cmd[2] = {0x04, 0x20};
+        uint8_t wsf_cmd[4] = {0x04, 0xF3, 0x00, 0x05};
+        ds5250_process(ds, alt_cmd, 2);
+        check("27x132 mode", ds->mode_132 == 1u && ds->rows == 27u && ds->cols == 132u);
+        check("WSF query ready", ds5250_process(ds, wsf_cmd, 4) == 1 && ds->query_reply_len > 40u);
+    }
+
+    /* 7. Split-screen & dual-head */
+    {
+        uint8_t clr0[2] = {0x04, 0x40};
+        uint8_t w1[6]   = {0x04, 0x11, 0x00, 0x00, 0xD1, 0xD2}; /* "JK" at (0,0) */
+        uint8_t w2[9]   = {0x04, 0x11, 0x00, 0x00, 0x11, 13, 1, 0xE7, 0xE8}; /* "XY" at row 12 */
+        ds5250_process(&sm.sessions[0], clr0, 2);
+        ds5250_process(&sm.sessions[0], w1, 6);
+        ds5250_process(&sm.sessions[1], clr0, 2);
+        ds5250_process(&sm.sessions[1], w2, 9);
+        session_mgr_set_split(&sm, 1, 12, 1);
+        session_mgr_render_head(&sm, 0, cell_ram);
+        check("split top sess0", (cell_ram[0] & 0xFFu) == 'J');
+        check("split bot sess1", (cell_ram[12 * 80] & 0xFFu) == 'X');
+    }
+
+    printf("Pano5250 M5 5250/ENPTUI/Sessions test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);
+    return fails ? 1 : 0;
+}
