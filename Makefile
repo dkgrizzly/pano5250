@@ -65,6 +65,12 @@ test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
 
+test-m6: dirs
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ebcdic/codepages.c fw/ds5250/ds5250.c fw/print/scs_print.c fw/tn5250/tn5250.c tests/test_m6_tn5250_print.c -o $(BUILD_DIR)/test_m6_tn5250_print
+	$(BUILD_DIR)/test_m6_tn5250_print
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/print/scs_print.c -o $(BUILD_DIR)/scs_print.o
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/tn5250/tn5250.c -o $(BUILD_DIR)/tn5250.o
+
 test-m5: dirs
 	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ebcdic/codepages.c fw/ds5250/ds5250.c fw/ds5250/session_mgr.c tests/test_m5_ds5250.c -o $(BUILD_DIR)/test_m5_ds5250
 	$(BUILD_DIR)/test_m5_ds5250
