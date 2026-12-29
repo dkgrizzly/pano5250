@@ -54,6 +54,12 @@ module pano5250_soc #(
     input  wire [7:0]  usb_rx_byte,
     input  wire        usb_rx_valid,
 
+    // Ethernet MAC PHY byte stream (M4)
+    output wire        eth_tx_en,
+    output wire [7:0]  eth_txd,
+    input  wire        eth_rx_dv,
+    input  wire [7:0]  eth_rxd,
+
     // Display Head 0
     output wire [7:0]  d0_r,
     output wire [7:0]  d0_g,
@@ -107,6 +113,7 @@ module pano5250_soc #(
     wire sel_spi   = mem_valid && (mem_addr[31:12] == 20'h20001);
     wire sel_timer = mem_valid && (mem_addr[31:12] == 20'h20002);
     wire sel_audio = mem_valid && (mem_addr[31:12] == 20'h20003);
+    wire sel_eth   = mem_valid && (mem_addr[31:12] == 20'h20004);
     wire sel_usb   = mem_valid && (mem_addr[31:12] == 20'h20006);
 
     // ------------------------------------------------------------------
@@ -139,7 +146,7 @@ module pano5250_soc #(
     // ------------------------------------------------------------------
     // 3. Peripherals
     // ------------------------------------------------------------------
-    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata, usb_rdata;
+    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata, eth_rdata, usb_rdata;
 
     pano5250_uart #(
         .DEFAULT_DIV (UART_DIV)
@@ -198,6 +205,20 @@ module pano5250_soc #(
         .i2c_sda_o  (audio_sda_o),
         .i2c_scl_i  (audio_scl_i),
         .i2c_sda_i  (audio_sda_i)
+    );
+
+    pano5250_eth_mac u_eth (
+        .clk   (clk),
+        .rst   (rst),
+        .sel   (sel_eth),
+        .addr  (mem_addr[4:0]),
+        .we    (bus_we),
+        .wdata (mem_wdata),
+        .rdata (eth_rdata),
+        .tx_en (eth_tx_en),
+        .txd   (eth_txd),
+        .rx_dv (eth_rx_dv),
+        .rxd   (eth_rxd)
     );
 
     pano5250_usb_bridge u_usb (
@@ -357,6 +378,8 @@ module pano5250_soc #(
             mem_rdata = timer_rdata;
         else if (sel_audio)
             mem_rdata = audio_rdata;
+        else if (sel_eth)
+            mem_rdata = eth_rdata;
         else if (sel_usb)
             mem_rdata = usb_rdata;
         else if (sel_disp0) begin

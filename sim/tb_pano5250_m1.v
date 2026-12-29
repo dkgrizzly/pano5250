@@ -42,6 +42,8 @@ module tb_pano5250_m1;
         .usb_irq_i    (1'b0),
         .usb_rx_byte  (8'd0),
         .usb_rx_valid (1'b0),
+        .eth_rx_dv    (1'b0),
+        .eth_rxd      (8'd0),
         .d0_r       (d0_r),
         .d0_g       (d0_g),
         .d0_b       (d0_b),

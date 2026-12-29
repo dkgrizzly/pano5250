@@ -27,6 +27,7 @@ SOC_RTL := \
 	rtl/periph/pano5250_spi.v \
 	rtl/periph/pano5250_timer.v \
 	rtl/audio/pano5250_audio.v \
+	rtl/net/pano5250_eth_mac.v \
 	rtl/periph/pano5250_usb_bridge.v \
 	rtl/soc/pano5250_soc.v
 
@@ -63,6 +64,14 @@ fw-m1: dirs
 test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
+
+test-m4: dirs
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m4_eth.vvp rtl/net/pano5250_eth_mac.v sim/tb_pano5250_m4_eth.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_m4_eth.vvp
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/storage/ptcf_config.c fw/net/net_stack.c tests/test_m4_net_ptcf.c -o $(BUILD_DIR)/test_m4_net_ptcf
+	$(BUILD_DIR)/test_m4_net_ptcf
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/storage/ptcf_config.c -o $(BUILD_DIR)/ptcf_config.o
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/net/net_stack.c -o $(BUILD_DIR)/net_stack.o
 
 test-m3: dirs
 	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ebcdic/codepages.c fw/input/hid_keymap.c tests/test_m3_input_ebcdic.c -o $(BUILD_DIR)/test_m3_input_ebcdic
