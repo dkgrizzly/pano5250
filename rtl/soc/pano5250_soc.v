@@ -45,6 +45,15 @@ module pano5250_soc #(
     input  wire        audio_scl_i,
     input  wire        audio_sda_i,
 
+    // USB bridge sideband (M3)
+    output wire        usb_host_en,
+    output wire        usb_phy_rst,
+    input  wire        usb_irq_i,
+    output wire [7:0]  usb_tx_byte,
+    output wire        usb_tx_valid,
+    input  wire [7:0]  usb_rx_byte,
+    input  wire        usb_rx_valid,
+
     // Display Head 0
     output wire [7:0]  d0_r,
     output wire [7:0]  d0_g,
@@ -98,6 +107,7 @@ module pano5250_soc #(
     wire sel_spi   = mem_valid && (mem_addr[31:12] == 20'h20001);
     wire sel_timer = mem_valid && (mem_addr[31:12] == 20'h20002);
     wire sel_audio = mem_valid && (mem_addr[31:12] == 20'h20003);
+    wire sel_usb   = mem_valid && (mem_addr[31:12] == 20'h20006);
 
     // ------------------------------------------------------------------
     // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
@@ -129,7 +139,7 @@ module pano5250_soc #(
     // ------------------------------------------------------------------
     // 3. Peripherals
     // ------------------------------------------------------------------
-    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata;
+    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata, usb_rdata;
 
     pano5250_uart #(
         .DEFAULT_DIV (UART_DIV)
@@ -188,6 +198,23 @@ module pano5250_soc #(
         .i2c_sda_o  (audio_sda_o),
         .i2c_scl_i  (audio_scl_i),
         .i2c_sda_i  (audio_sda_i)
+    );
+
+    pano5250_usb_bridge u_usb (
+        .clk          (clk),
+        .rst          (rst),
+        .sel          (sel_usb),
+        .addr         (mem_addr[3:0]),
+        .we           (bus_we),
+        .wdata        (mem_wdata),
+        .rdata        (usb_rdata),
+        .usb_host_en  (usb_host_en),
+        .usb_phy_rst  (usb_phy_rst),
+        .usb_irq_i    (usb_irq_i),
+        .usb_tx_byte  (usb_tx_byte),
+        .usb_tx_valid (usb_tx_valid),
+        .usb_rx_byte  (usb_rx_byte),
+        .usb_rx_valid (usb_rx_valid)
     );
 
     // ------------------------------------------------------------------
@@ -330,6 +357,8 @@ module pano5250_soc #(
             mem_rdata = timer_rdata;
         else if (sel_audio)
             mem_rdata = audio_rdata;
+        else if (sel_usb)
+            mem_rdata = usb_rdata;
         else if (sel_disp0) begin
             case (mem_addr[3:2])
                 2'd0:    mem_rdata = d0_ctrl;
