@@ -16,6 +16,7 @@ module pano5250_soc #(
     parameter        SRAM_AW    = 12,     // log2(SRAM_WORDS)
     parameter        NUM_HEADS     = 2,
     parameter        ENABLE_CRYPTO = 1,
+    parameter        USE_GMII_ETH  = 0,
     parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
@@ -55,11 +56,18 @@ module pano5250_soc #(
     input  wire [7:0]  usb_rx_byte,
     input  wire        usb_rx_valid,
 
-    // Ethernet MAC PHY byte stream (M4)
+    // Ethernet MAC PHY byte stream (M4 / H2)
+    input  wire        eth_tx_clk,
+    input  wire        eth_rx_clk,
+    output wire        eth_mii_mode,
     output wire        eth_tx_en,
     output wire [7:0]  eth_txd,
     input  wire        eth_rx_dv,
     input  wire [7:0]  eth_rxd,
+    output wire        eth_mdc,
+    output wire        eth_mdio_o,
+    output wire        eth_mdio_oe,
+    input  wire        eth_mdio_i,
 
     // Display Head 0
     output wire [7:0]  d0_r,
@@ -209,19 +217,49 @@ module pano5250_soc #(
         .i2c_sda_i  (audio_sda_i)
     );
 
-    pano5250_eth_mac u_eth (
-        .clk   (clk),
-        .rst   (rst),
-        .sel   (sel_eth),
-        .addr  (mem_addr[4:0]),
-        .we    (bus_we),
-        .wdata (mem_wdata),
-        .rdata (eth_rdata),
-        .tx_en (eth_tx_en),
-        .txd   (eth_txd),
-        .rx_dv (eth_rx_dv),
-        .rxd   (eth_rxd)
-    );
+    generate
+        if (USE_GMII_ETH == 1) begin : gen_eth_gmii
+            pano5250_eth_gmii u_eth_gmii (
+                .clk        (clk),
+                .rst        (rst),
+                .sel        (sel_eth),
+                .addr       (mem_addr[5:0]),
+                .we         (bus_we),
+                .wdata      (mem_wdata),
+                .rdata      (eth_rdata),
+                .eth_tx_clk (eth_tx_clk),
+                .eth_rx_clk (eth_rx_clk),
+                .mii_mode   (eth_mii_mode),
+                .tx_en      (eth_tx_en),
+                .txd        (eth_txd),
+                .rx_dv      (eth_rx_dv),
+                .rxd        (eth_rxd),
+                .mdc        (eth_mdc),
+                .mdio_o     (eth_mdio_o),
+                .mdio_oe    (eth_mdio_oe),
+                .mdio_i     (eth_mdio_i)
+            );
+        end else begin : gen_eth_simple
+            pano5250_eth_mac u_eth (
+                .clk   (clk),
+                .rst   (rst),
+                .sel   (sel_eth),
+                .addr  (mem_addr[4:0]),
+                .we    (bus_we),
+                .wdata (mem_wdata),
+                .rdata (eth_rdata),
+                .tx_en (eth_tx_en),
+                .txd   (eth_txd),
+                .rx_dv (eth_rx_dv),
+                .rxd   (eth_rxd)
+            );
+            assign eth_mii_mode = 1'b0;
+            assign eth_mdc      = 1'b0;
+            assign eth_mdio_o   = 1'b0;
+            assign eth_mdio_oe  = 1'b0;
+            wire _unused_gmii_i = eth_tx_clk | eth_rx_clk | eth_mdio_i;
+        end
+    endgenerate
 
     generate
         if (ENABLE_CRYPTO == 1) begin : gen_crypto

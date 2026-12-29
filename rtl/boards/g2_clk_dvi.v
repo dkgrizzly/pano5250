@@ -27,6 +27,18 @@ module g2_clk_dvi (
     output wire        dvi0_clk_p,
     output wire        dvi0_clk_n,
 
+    // Ethernet GMII/MII clock forwarding & MDIO IOBUF
+    input  wire        eth_mii_mode,
+    input  wire        eth_rxc,
+    input  wire        eth_txc,
+    output wire        eth_tx_clk,
+    output wire        eth_rx_clk,
+    output wire        eth_gtx_clk,
+    input  wire        eth_mdio_o,
+    input  wire        eth_mdio_oe,
+    output wire        eth_mdio_i,
+    inout  wire        eth_mdio,
+
     // CH7301C open-drain I2C pads
     input  wire        enc_scl_oe,
     input  wire        enc_sda_oe,
@@ -36,7 +48,8 @@ module g2_clk_dvi (
     inout  wire        enc_sda
 );
 
-    wire osc_ibuf;
+    wire osc_ibuf, gmii_clk;
+    wire eth_rxc_ibuf, eth_txc_ibuf;
     wire clkfb_out;
     wire pix_raw, pix_n_raw, sys_raw, uhub_raw, uhub_n_raw;
     wire pix_clk_n, uhub_clk, uhub_clk_n;
@@ -85,6 +98,39 @@ module g2_clk_dvi (
     BUFG u_bufg_sys   (.I(sys_raw),    .O(sys_clk));
     BUFG u_bufg_uhub  (.I(uhub_raw),   .O(uhub_clk));
     BUFG u_bufg_uhubn (.I(uhub_n_raw), .O(uhub_clk_n));
+    BUFG u_bufg_gmii  (.I(osc_ibuf),   .O(gmii_clk));
+
+    IBUFG u_ibufg_rxc (.I(eth_rxc), .O(eth_rxc_ibuf));
+    BUFG  u_bufg_rxc  (.I(eth_rxc_ibuf), .O(eth_rx_clk));
+    IBUFG u_ibufg_txc (.I(eth_txc), .O(eth_txc_ibuf));
+    BUFGMUX u_bufgmux_tx (
+        .I0 (gmii_clk),
+        .I1 (eth_txc_ibuf),
+        .S  (eth_mii_mode),
+        .O  (eth_tx_clk)
+    );
+
+    ODDR2 #(
+        .DDR_ALIGNMENT ("C0"),
+        .INIT          (1'b0),
+        .SRTYPE        ("ASYNC")
+    ) u_oddr_eth_gtx (
+        .Q  (eth_gtx_clk),
+        .C0 (gmii_clk),
+        .C1 (~gmii_clk),
+        .CE (1'b1),
+        .D0 (1'b1),
+        .D1 (1'b0),
+        .R  (1'b0),
+        .S  (1'b0)
+    );
+
+    IOBUF u_iobuf_mdio (
+        .I  (eth_mdio_o),
+        .O  (eth_mdio_i),
+        .T  (~eth_mdio_oe),
+        .IO (eth_mdio)
+    );
 
     // CH7301C IDF=0 12-bit DDR packing (verified on G2 Rev B capture):
     //   rising edge (D0)  = {R[7:0], G[7:4]}

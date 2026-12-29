@@ -103,10 +103,53 @@ int net_tx_udp(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6
     return tx_ipv4(ns, dst_ip, dst_mac, 17u, udp, ulen);
 }
 
+static uint16_t tcp_checksum(const uint8_t src_ip[4], const uint8_t dst_ip[4],
+                             const uint8_t *seg, uint16_t seg_len)
+{
+    uint32_t sum = 0u;
+    uint16_t i;
+    sum += rd16be(src_ip);
+    sum += rd16be(src_ip + 2);
+    sum += rd16be(dst_ip);
+    sum += rd16be(dst_ip + 2);
+    sum += 6u;       /* IPPROTO_TCP */
+    sum += seg_len;
+    for (i = 0u; i + 1u < seg_len; i = (uint16_t)(i + 2u)) {
+        sum += rd16be(seg + i);
+    }
+    if (seg_len & 1u) {
+        sum += (uint32_t)seg[seg_len - 1u] << 8;
+    }
+    while (sum >> 16) {
+        sum = (sum & 0xFFFFu) + (sum >> 16);
+    }
+    return (uint16_t)(~sum);
+}
+
+int net_tx_arp_request(net_stack_t *ns, const uint8_t target_ip[4])
+{
+    uint8_t req[42];
+    if (!ns->tx_fn) return -1;
+    memset(req, 0xFF, 6);
+    memcpy(req + 6, ns->local_mac, 6);
+    wr16be(req + 12, 0x0806u);
+    wr16be(req + 14, 1u);      /* Ethernet */
+    wr16be(req + 16, 0x0800u); /* IPv4 */
+    req[18] = 6u;
+    req[19] = 4u;
+    wr16be(req + 20, 1u);      /* ARP request */
+    memcpy(req + 22, ns->local_mac, 6);
+    memcpy(req + 28, ns->local_ip, 4);
+    memset(req + 32, 0x00, 6);
+    memcpy(req + 38, target_ip, 4);
+    return ns->tx_fn(ns->tx_ctx, req, 42u);
+}
+
 static int tx_tcp_seg(net_stack_t *ns, net_tcp_sock_t *s, uint8_t flags,
                       const uint8_t *data, uint16_t len)
 {
     uint8_t seg[1460];
+    uint16_t seg_len = (uint16_t)(20u + len);
     if ((uint32_t)20u + len > sizeof(seg)) return -1;
     wr16be(seg, s->local_port);
     wr16be(seg + 2, s->remote_port);
@@ -118,7 +161,8 @@ static int tx_tcp_seg(net_stack_t *ns, net_tcp_sock_t *s, uint8_t flags,
     wr16be(seg + 16, 0u);
     wr16be(seg + 18, 0u);
     if (len > 0u) memcpy(seg + 20, data, len);
-    return tx_ipv4(ns, s->remote_ip, s->remote_mac, 6u, seg, (uint16_t)(20u + len));
+    wr16be(seg + 16, tcp_checksum(ns->local_ip, s->remote_ip, seg, seg_len));
+    return tx_ipv4(ns, s->remote_ip, s->remote_mac, 6u, seg, seg_len);
 }
 
 int net_tcp_connect(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],
@@ -207,6 +251,10 @@ static void handle_arp(net_stack_t *ns, const uint8_t *frame, uint16_t len)
         memcpy(rep + 32, frame + 22, 6);
         memcpy(rep + 38, frame + 28, 4);
         (void)ns->tx_fn(ns->tx_ctx, rep, 42u);
+    } else if (oper == 2u && memcmp(frame + 38, ns->local_ip, 4) == 0) {
+        memcpy(ns->peer_mac, frame + 22, 6);
+        memcpy(ns->peer_ip, frame + 28, 4);
+        ns->peer_valid = 1u;
     }
 }
 
@@ -273,18 +321,23 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
                 net_tcp_sock_t *s = &ns->sockets[i];
                 if (s->state != TCP_CLOSED && s->local_port == dport && s->remote_port == sport) {
                     uint16_t dlen = (uint16_t)(pay_len - doff);
-                    if (s->state == TCP_SYN_SENT && (flags & 0x12u) == 0x12u) {
+                    if (flags & 0x04u) {
+                        s->state = TCP_CLOSED;
+                    } else if (s->state == TCP_SYN_SENT && (flags & 0x12u) == 0x12u) {
                         s->rcv_nxt = seq + 1u;
                         s->state   = TCP_ESTABLISHED;
                         (void)tx_tcp_seg(ns, s, 0x10u, NULL, 0u);
                     } else if (s->state == TCP_ESTABLISHED) {
-                        if (dlen > 0u && (uint32_t)s->rx_len + dlen <= sizeof(s->rx_buf)) {
-                            memcpy(s->rx_buf + s->rx_len, pay + doff, dlen);
-                            s->rx_len = (uint16_t)(s->rx_len + dlen);
-                            s->rcv_nxt = seq + dlen;
+                        if (dlen > 0u) {
+                            if (seq == s->rcv_nxt && (uint32_t)s->rx_len + dlen <= sizeof(s->rx_buf)) {
+                                memcpy(s->rx_buf + s->rx_len, pay + doff, dlen);
+                                s->rx_len = (uint16_t)(s->rx_len + dlen);
+                                s->rcv_nxt = seq + dlen;
+                            }
+                            /* ACK current rcv_nxt (also handles duplicate/out-of-order segments) */
                             (void)tx_tcp_seg(ns, s, 0x10u, NULL, 0u);
                         }
-                        if (flags & 0x01u) {
+                        if ((flags & 0x01u) && (seq + dlen == s->rcv_nxt)) {
                             s->rcv_nxt += 1u;
                             s->state = TCP_CLOSED;
                             (void)tx_tcp_seg(ns, s, 0x10u, NULL, 0u);

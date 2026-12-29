@@ -6,7 +6,13 @@
 
 #include <stdint.h>
 
+#ifndef NET_MAX_SOCKETS
 #define NET_MAX_SOCKETS 8
+#endif
+
+#ifndef NET_TCP_RX_BUF
+#define NET_TCP_RX_BUF 2048
+#endif
 
 typedef int (*net_tx_frame_fn)(void *ctx, const uint8_t *frame, uint16_t len);
 typedef void (*net_raw_l2_rx_fn)(void *ctx, const uint8_t src_mac[6],
@@ -32,7 +38,7 @@ typedef struct {
     uint8_t         remote_mac[6];
     uint32_t        snd_nxt;
     uint32_t        rcv_nxt;
-    uint8_t         rx_buf[512];
+    uint8_t         rx_buf[NET_TCP_RX_BUF];
     uint16_t        rx_len;
 } net_tcp_sock_t;
 
@@ -41,6 +47,7 @@ typedef struct {
     uint8_t          local_ip[4];
     uint8_t          peer_mac[6];
     uint8_t          peer_ip[4];
+    uint8_t          peer_valid;
     uint16_t         ip_id;
     net_tx_frame_fn  tx_fn;
     void            *tx_ctx;
@@ -57,6 +64,7 @@ typedef struct {
 void net_init(net_stack_t *ns, const uint8_t mac[6], const uint8_t ip[4],
               net_tx_frame_fn tx_fn, void *tx_ctx);
 void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len);
+int net_tx_arp_request(net_stack_t *ns, const uint8_t target_ip[4]);
 int net_tx_raw_l2(net_stack_t *ns, const uint8_t dst_mac[6],
                   const uint8_t *payload, uint16_t pay_len);
 int net_tx_udp(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],

@@ -84,5 +84,14 @@ module IOBUF (
     assign IO = T ? 1'bz : I;
     assign O  = IO;
 endmodule
+
+module BUFGMUX (
+    input  wire I0,
+    input  wire I1,
+    input  wire S,
+    output wire O
+);
+    assign O = S ? I1 : I0;
+endmodule
 /* verilator lint_on UNUSEDPARAM */
 /* verilator lint_on DECLFILENAME */

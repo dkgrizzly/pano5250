@@ -65,6 +65,8 @@ module pano5250_g1_top #(
     wire [7:0]  usb_tx_byte;
     wire        audio_scl_o, audio_sda_o;
 
+    wire eth_mii_mode_nc, eth_mdc_nc, eth_mdio_o_nc, eth_mdio_oe_nc;
+
     pano5250_soc #(
         .BOOT_HEX      (BOOT_HEX),
         .FONT_HEX      (FONT_HEX),
@@ -100,10 +102,17 @@ module pano5250_g1_top #(
         .usb_tx_valid (usb_tx_valid),
         .usb_rx_byte  (8'd0),
         .usb_rx_valid (1'b0),
+        .eth_tx_clk   (1'b0),
+        .eth_rx_clk   (1'b0),
+        .eth_mii_mode (eth_mii_mode_nc),
         .eth_tx_en    (eth_txen),
         .eth_txd      (eth_txd8),
         .eth_rx_dv    (eth_rxdv),
         .eth_rxd      ({4'd0, eth_rxd}),
+        .eth_mdc      (eth_mdc_nc),
+        .eth_mdio_o   (eth_mdio_o_nc),
+        .eth_mdio_oe  (eth_mdio_oe_nc),
+        .eth_mdio_i   (1'b1),
         .d0_r         (vga_r),
         .d0_g         (vga_g),
         .d0_b         (vga_b),
@@ -121,6 +130,7 @@ module pano5250_g1_top #(
     );
 
     wire _unused_ok = |gpio_out[31:3] | |cpu_pc | |eth_txd8[7:4]
+                    | eth_mii_mode_nc | eth_mdc_nc | eth_mdio_o_nc | eth_mdio_oe_nc
                     | |d1_r | |d1_g | |d1_b | d1_hs | d1_vs | d1_de
                     | usb_host_en | usb_phy_rst | usb_tx_valid | |usb_tx_byte;
 

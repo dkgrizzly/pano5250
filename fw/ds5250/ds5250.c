@@ -152,7 +152,7 @@ void ds5250_init(ds5250_t *ds, ds5250_model_t model, pano5250_cp_t cp)
     build_query_reply(ds);
 }
 
-static void parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16_t pos)
+static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16_t pos)
 {
     uint8_t cur_attr = R_COLOR_GREEN;
     uint16_t total = (uint16_t)(ds->rows * ds->cols);
@@ -169,7 +169,9 @@ static void parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16_t p
 
     while (pos < len) {
         uint8_t b = buf[pos++];
-        if (b == ORD_SBA && pos + 2u <= len) {
+        if (b == 0x04u) {
+            return (uint16_t)(pos - 1u); /* chained 5250 ESC command */
+        } else if (b == ORD_SBA && pos + 2u <= len) {
             uint8_t r = buf[pos++];
             uint8_t c = buf[pos++];
             if (r >= 1u && r <= ds->rows && c >= 1u && c <= ds->cols) {
@@ -212,15 +214,18 @@ static void parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16_t p
                 ds->attr[p]   = R_COLOR_GREEN;
                 p++;
             }
-        } else if (b == ORD_SF && pos + 4u <= len) {
-            uint16_t ffw = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
+        } else if (b == ORD_SF && pos + 3u <= len) {
+            uint16_t ffw = 0u;
             uint16_t fcw = 0u;
-            uint8_t sa;
+            uint8_t sa = buf[pos];
             uint16_t flen;
-            pos += 2u;
-            if ((ffw & 0x8000u) && pos + 2u <= len) {
-                fcw = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
+            if (sa >= 0x40u && sa <= 0x7Fu && pos + 4u <= len) {
+                ffw = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
                 pos += 2u;
+                while (pos + 2u <= len && (buf[pos] & 0x80u) != 0u) {
+                    fcw = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
+                    pos += 2u;
+                }
             }
             if (pos + 3u > len) break;
             sa   = buf[pos++];
@@ -294,6 +299,7 @@ static void parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16_t p
             }
         }
     }
+    return len;
 }
 
 int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
@@ -319,8 +325,7 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
                 ds->field_count = 0u;
                 break;
             case CMD_WTD:
-                parse_wtd(ds, buf, len, pos);
-                pos = len;
+                pos = parse_wtd(ds, buf, len, pos);
                 break;
             case CMD_WRITE_ERR: {
                 uint8_t i = 0u;

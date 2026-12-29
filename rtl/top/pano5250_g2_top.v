@@ -8,7 +8,7 @@
 //   - eth_rst_n held HIGH permanently (Marvell 88E1119R supplies osc_clk!)
 
 module pano5250_g2_top #(
-    parameter BOOT_HEX      = "build/fw_g2_h1.hex",
+    parameter BOOT_HEX      = "build/fw_g2_h2.hex",
     parameter FONT_HEX      = "build/font_8x16.hex",
     parameter BOARD_DZ22    = 0,
     parameter NUM_HEADS     = 1,
@@ -28,11 +28,18 @@ module pano5250_g2_top #(
     output wire        spi_mosi,
     input  wire        spi_miso,
 
-    // Ethernet PHY (Marvell 88E1119R)
+    // Ethernet PHY (Marvell 88E1119R GMII / MII + MDIO)
     output wire        eth_rst_n,
+    output wire        eth_mdc,
+    inout  wire        eth_mdio,
+    output wire        eth_gtx_clk,
+    input  wire        eth_txc,
     output wire        eth_txen,
+    output wire        eth_txer,
     output wire [7:0]  eth_txd,
+    input  wire        eth_rxc,
     input  wire        eth_rxdv,
+    input  wire        eth_rxer,
     input  wire [7:0]  eth_rxd,
 
     // Audio codec (WM8750)
@@ -70,30 +77,42 @@ module pano5250_g2_top #(
 );
 
     wire sys_clk, pix_clk, pll_locked;
+    wire eth_tx_clk, eth_rx_clk, eth_mii_mode;
+    wire eth_mdio_o, eth_mdio_oe, eth_mdio_i;
     wire enc_scl_oe, enc_sda_oe, enc_scl_i, enc_sda_i;
     wire ch_init_done;
     wire [7:0] d0_r, d0_g, d0_b, d1_r, d1_g, d1_b;
     wire d0_hs, d0_vs, d0_de, d1_hs, d1_vs, d1_de;
 
     g2_clk_dvi u_clk_dvi (
-        .osc_clk    (osc_clk),
-        .sys_clk    (sys_clk),
-        .pix_clk    (pix_clk),
-        .uhub_clkin (uhub_clkin),
-        .dvi1_clk_p (dvi1_clk_p),
-        .pll_locked (pll_locked),
-        .rgb_r      (d0_r),
-        .rgb_g      (d0_g),
-        .rgb_b      (d0_b),
-        .dvi0_data  (dvi0_data),
-        .dvi0_clk_p (dvi0_clk_p),
-        .dvi0_clk_n (dvi0_clk_n),
-        .enc_scl_oe (enc_scl_oe),
-        .enc_sda_oe (enc_sda_oe),
-        .enc_scl_i  (enc_scl_i),
-        .enc_sda_i  (enc_sda_i),
-        .enc_scl    (enc_scl),
-        .enc_sda    (enc_sda)
+        .osc_clk      (osc_clk),
+        .sys_clk      (sys_clk),
+        .pix_clk      (pix_clk),
+        .uhub_clkin   (uhub_clkin),
+        .dvi1_clk_p   (dvi1_clk_p),
+        .pll_locked   (pll_locked),
+        .rgb_r        (d0_r),
+        .rgb_g        (d0_g),
+        .rgb_b        (d0_b),
+        .dvi0_data    (dvi0_data),
+        .dvi0_clk_p   (dvi0_clk_p),
+        .dvi0_clk_n   (dvi0_clk_n),
+        .eth_mii_mode (eth_mii_mode),
+        .eth_rxc      (eth_rxc),
+        .eth_txc      (eth_txc),
+        .eth_tx_clk   (eth_tx_clk),
+        .eth_rx_clk   (eth_rx_clk),
+        .eth_gtx_clk  (eth_gtx_clk),
+        .eth_mdio_o   (eth_mdio_o),
+        .eth_mdio_oe  (eth_mdio_oe),
+        .eth_mdio_i   (eth_mdio_i),
+        .eth_mdio     (eth_mdio),
+        .enc_scl_oe   (enc_scl_oe),
+        .enc_sda_oe   (enc_sda_oe),
+        .enc_scl_i    (enc_scl_i),
+        .enc_sda_i    (enc_sda_i),
+        .enc_scl      (enc_scl),
+        .enc_sda      (enc_sda)
     );
 
     // Synchronized reset held while PLL unlocks or active-low button pressed
@@ -124,10 +143,11 @@ module pano5250_g2_top #(
     pano5250_soc #(
         .BOOT_HEX      (BOOT_HEX),
         .FONT_HEX      (FONT_HEX),
-        .SRAM_WORDS    (8192),
-        .SRAM_AW       (13),
+        .SRAM_WORDS    (32768),
+        .SRAM_AW       (15),
         .NUM_HEADS     (NUM_HEADS),
         .ENABLE_CRYPTO (ENABLE_CRYPTO),
+        .USE_GMII_ETH  (1),
         .UART_DIV      (16'd434),
         .AUDIO_DIV     (16'd16)
     ) u_soc (
@@ -156,10 +176,17 @@ module pano5250_g2_top #(
         .usb_tx_valid (usb_tx_valid),
         .usb_rx_byte  (8'd0),
         .usb_rx_valid (1'b0),
+        .eth_tx_clk   (eth_tx_clk),
+        .eth_rx_clk   (eth_rx_clk),
+        .eth_mii_mode (eth_mii_mode),
         .eth_tx_en    (eth_txen),
         .eth_txd      (eth_txd),
         .eth_rx_dv    (eth_rxdv),
         .eth_rxd      (eth_rxd),
+        .eth_mdc      (eth_mdc),
+        .eth_mdio_o   (eth_mdio_o),
+        .eth_mdio_oe  (eth_mdio_oe),
+        .eth_mdio_i   (eth_mdio_i),
         .d0_r         (d0_r),
         .d0_g         (d0_g),
         .d0_b         (d0_b),
@@ -177,7 +204,7 @@ module pano5250_g2_top #(
     );
 
     wire _unused_ok = |gpio_out[31:3] | |cpu_pc | usb_host_en | usb_tx_valid | |usb_tx_byte
-                    | |d1_r[3:0] | |d1_g[3:0] | |d1_b[3:0] | (BOARD_DZ22 != 0);
+                    | |d1_r[3:0] | |d1_g[3:0] | |d1_b[3:0] | (BOARD_DZ22 != 0) | eth_rxer;
 
     // Status LEDs (active high on G2)
     assign led_red      = cpu_halted | gpio_out[0] | !ch_init_done;
@@ -186,6 +213,7 @@ module pano5250_g2_top #(
 
     // CRITICAL: Keep Marvell 88E1119R out of reset so osc_clk keeps running
     assign eth_rst_n    = 1'b1;
+    assign eth_txer     = 1'b0;
 
     assign usb_reset    = usb_phy_rst;
     assign uhub_reset_n = !rst;

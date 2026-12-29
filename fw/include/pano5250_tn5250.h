@@ -35,7 +35,7 @@ typedef struct {
     char           term_type[24];
     uint16_t       codepage_ccsid;
     uint8_t        eor_enabled;
-    uint8_t        rx_record[1024];
+    uint8_t        rx_record[2048];
     uint16_t       rx_len;
     uint8_t        in_iac;
     uint8_t        iac_cmd;

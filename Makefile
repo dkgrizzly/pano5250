@@ -28,6 +28,8 @@ SOC_RTL := \
 	rtl/periph/pano5250_timer.v \
 	rtl/audio/pano5250_audio.v \
 	rtl/net/pano5250_eth_mac.v \
+	rtl/net/pano5250_mdio.v \
+	rtl/net/pano5250_eth_gmii.v \
 	rtl/crypto/pano5250_aes128.v \
 	rtl/crypto/pano5250_sha256.v \
 	rtl/crypto/pano5250_crypto_mmio.v \
@@ -42,6 +44,17 @@ ISE_SETTINGS ?= /opt/Xilinx/14.7/ISE_DS/settings64.sh
 XC3SPROG     ?= xc3sprog
 G2_PART      := xc6slx150-2-fgg484
 FW_G2_H1_HEX := $(BUILD_DIR)/fw_g2_h1.hex
+FW_G2_H2_HEX := $(BUILD_DIR)/fw_g2_h2.hex
+
+H2_FW_SRCS := \
+	fw/boot/start.S \
+	fw/common/libc_mini.c \
+	fw/ebcdic/codepages.c \
+	fw/net/net_stack.c \
+	fw/ds5250/ds5250.c \
+	fw/print/scs_print.c \
+	fw/tn5250/tn5250.c \
+	fw/app/g2_solstice_live.c
 
 BOARD_G2_RTL := rtl/boards/ch7301c_init.v rtl/boards/g2_clk_dvi.v
 G2_RTL := $(SOC_RTL) $(BOARD_G2_RTL) rtl/top/pano5250_g2_top.v
@@ -99,6 +112,17 @@ fw-g2-h1: dirs
 		-Ifw/include -T fw/boot/link_32k.ld fw/boot/start.S fw/boot/g2_h1_bringup.c -o $(BUILD_DIR)/fw_g2_h1.elf
 	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g2_h1.elf $(BUILD_DIR)/fw_g2_h1.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h1.bin -o $(FW_G2_H1_HEX) --words 8192
+
+fw-g2-h2: dirs
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+		-DNET_MAX_SOCKETS=1 -Ifw/include -T fw/boot/link_128k.ld $(H2_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g2_h2.elf
+	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g2_h2.elf $(BUILD_DIR)/fw_g2_h2.bin
+	@ls -lh $(BUILD_DIR)/fw_g2_h2.bin
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768
+
+test-h2-gmii: dirs
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_h2_gmii.vvp rtl/net/pano5250_mdio.v rtl/net/pano5250_eth_gmii.v sim/tb_pano5250_h2_gmii.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_h2_gmii.vvp
 
 fw-g2: dirs
 	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
@@ -175,18 +199,18 @@ test-m1: font fw-m1
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m1.vvp $(SOC_RTL) sim/tb_pano5250_m1.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m1.vvp
 
-lint: font fw-m1 fw-g2-h1
+lint: font fw-m1 fw-g2-h2
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_m0_top $(TOP_RTL)
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_soc $(SOC_RTL)
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_g2_top $(G2_RTL) rtl/boards/xilinx_sim_stubs.v
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_g1_top $(G1_RTL)
 	@echo "Verilator lint PASS"
 
-yosys-g2: font fw-g2-h1
+yosys-g2: font fw-g2-h2
 	@mkdir -p $(BUILD_DIR)/ise_g2
 	$(YOSYS) -q -l $(BUILD_DIR)/ise_g2/yosys_g2.log -p "\
 		read_verilog $(G2_RTL); \
-		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G2_H1_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g2_top; \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G2_H2_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g2_top; \
 		synth_xilinx -family xc6s -ise -flatten -nowidelut -top pano5250_g2_top; \
 		delete t:\$$scopeinfo; \
 		stat; \
@@ -194,7 +218,7 @@ yosys-g2: font fw-g2-h1
 		write_edif -pvector ang $(BUILD_DIR)/ise_g2/pano5250_g2.edif"
 	$(PYTHON) tools/fix_edif_ise.py $(BUILD_DIR)/ise_g2/pano5250_g2.edif
 	@echo "=== Yosys G2 EDIF Summary ==="
-	@grep -E "Number of cells:|LUT|FD|RAMB16|ODDR2|PLL_BASE|IOBUF|BUFG" $(BUILD_DIR)/ise_g2/yosys_g2.log | tail -n 20
+	@grep -E "Number of cells:|LUT|FD|RAMB16|ODDR2|PLL_BASE|IOBUF|BUFGMUX|BUFG" $(BUILD_DIR)/ise_g2/yosys_g2.log | tail -n 22
 
 ise-g2:
 	@test -f "$(ISE_SETTINGS)" || (echo "ERROR: ISE settings not found at $(ISE_SETTINGS)" && exit 1)
@@ -212,11 +236,11 @@ bit-g2: yosys-g2 ise-g2
 prog-g2:
 	$(XC3SPROG) -c xpc $(BUILD_DIR)/ise_g2/pano5250_g2_jtag.bit
 
-synth-g2: font fw-g2-h1
+synth-g2: font fw-g2-h2
 	@mkdir -p $(BUILD_DIR)/synth
 	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_g2_xc6s.log -p "\
 		read_verilog $(G2_RTL); \
-		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G2_H1_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g2_top; \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G2_H2_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g2_top; \
 		synth_xilinx -family xc6s -ise -flatten -nowidelut -top pano5250_g2_top; \
 		stat"
 	@echo "=== Yosys xc6s (pano5250_g2_top: G2 / G2C / DZ22-2) Summary ==="

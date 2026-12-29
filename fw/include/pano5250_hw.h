@@ -59,7 +59,7 @@
 #define AUDIO_DURATION      PANO5250_REG32(AUDIO_BASE + 0x08u)
 #define AUDIO_I2C_GPIO      PANO5250_REG32(AUDIO_BASE + 0x0Cu)
 
-/* Ethernet MAC (M4) */
+/* Ethernet MAC (M4 / H2 GMII+MII+MDIO) */
 #define ETH_BASE            0x20004000u
 #define ETH_CTRL            PANO5250_REG32(ETH_BASE + 0x00u)
 #define ETH_STATUS          PANO5250_REG32(ETH_BASE + 0x04u)
@@ -67,6 +67,12 @@
 #define ETH_TX_CTRL         PANO5250_REG32(ETH_BASE + 0x0Cu)
 #define ETH_RX_DATA         PANO5250_REG32(ETH_BASE + 0x10u)
 #define ETH_RX_LEN          PANO5250_REG32(ETH_BASE + 0x14u)
+#define ETH_MDIO_CMD        PANO5250_REG32(ETH_BASE + 0x20u)
+#define ETH_MDIO_STAT       PANO5250_REG32(ETH_BASE + 0x24u)
+#define ETH_CTRL_TX_EN      (1u << 0)
+#define ETH_CTRL_RX_EN      (1u << 1)
+#define ETH_CTRL_LOOPBACK   (1u << 2)
+#define ETH_CTRL_MII_MODE   (1u << 3)
 
 /* Crypto Accelerator (M7: AES-128 & SHA-256) */
 #define CRYPTO_BASE         0x20005000u

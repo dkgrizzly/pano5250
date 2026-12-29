@@ -28,6 +28,26 @@ static void on_raw_l2(void *ctx, const uint8_t src[6], const uint8_t dst[6],
     raw_l2_len = pay_len;
 }
 
+static uint16_t verify_tcp_cksum(const uint8_t *frame, uint16_t tcp_len)
+{
+    uint32_t sum = 0u;
+    uint16_t i;
+    const uint8_t *ip = frame + 14;
+    const uint8_t *seg = frame + 34;
+    sum += ((uint32_t)ip[12] << 8) | ip[13];
+    sum += ((uint32_t)ip[14] << 8) | ip[15];
+    sum += ((uint32_t)ip[16] << 8) | ip[17];
+    sum += ((uint32_t)ip[18] << 8) | ip[19];
+    sum += 6u;
+    sum += tcp_len;
+    for (i = 0u; i + 1u < tcp_len; i = (uint16_t)(i + 2u)) {
+        sum += ((uint32_t)seg[i] << 8) | seg[i + 1u];
+    }
+    if (tcp_len & 1u) sum += (uint32_t)seg[tcp_len - 1u] << 8;
+    while (sum >> 16) sum = (sum & 0xFFFFu) + (sum >> 16);
+    return (uint16_t)(~sum);
+}
+
 int main(void)
 {
     ptcf_config_t cfg, cfg2;
@@ -76,10 +96,41 @@ int main(void)
         }
     }
 
-    /* 3. TCP connect + SYN-ACK + data + FIN */
+    /* 2b. ARP request & reply learning */
+    if (net_tx_arp_request(&ns, peer_ip) != 0 || last_tx_len != 42u ||
+        last_tx[12] != 0x08u || last_tx[13] != 0x06u || last_tx[21] != 1u) {
+        fprintf(stderr, "FAIL: ARP request framing\n");
+        fails++;
+    }
+    {
+        uint8_t arp_rep[42];
+        memset(arp_rep, 0, sizeof(arp_rep));
+        memcpy(arp_rep, my_mac, 6);
+        memcpy(arp_rep + 6, peer_mac, 6);
+        arp_rep[12] = 0x08u; arp_rep[13] = 0x06u;
+        arp_rep[15] = 1u; arp_rep[16] = 0x08u;
+        arp_rep[18] = 6u; arp_rep[19] = 4u;
+        arp_rep[21] = 2u; /* reply */
+        memcpy(arp_rep + 22, peer_mac, 6);
+        memcpy(arp_rep + 28, peer_ip, 4);
+        memcpy(arp_rep + 32, my_mac, 6);
+        memcpy(arp_rep + 38, my_ip, 4);
+        net_rx_frame(&ns, arp_rep, sizeof(arp_rep));
+        if (!ns.peer_valid || memcmp(ns.peer_mac, peer_mac, 6) != 0 ||
+            memcmp(ns.peer_ip, peer_ip, 4) != 0) {
+            fprintf(stderr, "FAIL: ARP reply learning\n");
+            fails++;
+        }
+    }
+
+    /* 3. TCP connect + RFC 793 checksum + SYN-ACK + data + dup + FIN + RST */
     s = net_tcp_connect(&ns, peer_ip, peer_mac, 40000u, 23u);
     if (s < 0 || ns.sockets[s].state != TCP_SYN_SENT) {
         fprintf(stderr, "FAIL: TCP connect\n");
+        fails++;
+    }
+    if (verify_tcp_cksum(last_tx, 20u) != 0u || (last_tx[50] == 0u && last_tx[51] == 0u)) {
+        fprintf(stderr, "FAIL: TCP SYN checksum invalid\n");
         fails++;
     }
     /* Synthesize SYN+ACK from peer */
@@ -109,18 +160,42 @@ int main(void)
             data_pkt[41] = 1;    /* seq = 1 */
             memcpy(data_pkt + 54, "5250", 4);
             net_rx_frame(&ns, data_pkt, sizeof(data_pkt));
+            /* Re-inject duplicate segment (seq=1) - must be ignored */
+            net_rx_frame(&ns, data_pkt, sizeof(data_pkt));
             {
                 uint8_t rx[8];
                 int n = net_tcp_recv(&ns, s, rx, 8);
                 if (n != 4 || memcmp(rx, "5250", 4) != 0) {
-                    fprintf(stderr, "FAIL: TCP recv data\n");
+                    fprintf(stderr, "FAIL: TCP recv data/dedup (n=%d)\n", n);
                     fails++;
                 }
+            }
+            /* Check checksum on odd-length TCP send */
+            if (net_tcp_send(&ns, s, (const uint8_t *)"ABC", 3u) != 3 ||
+                verify_tcp_cksum(last_tx, 23u) != 0u) {
+                fprintf(stderr, "FAIL: TCP odd-len send checksum\n");
+                fails++;
             }
         }
         net_tcp_close(&ns, s);
         if (ns.sockets[s].state != TCP_FIN_WAIT) {
             fprintf(stderr, "FAIL: TCP close\n");
+            fails++;
+        }
+        /* Check RST closes socket immediately */
+        s = net_tcp_connect(&ns, peer_ip, peer_mac, 40001u, 23u);
+        if (s >= 0) {
+            uint8_t rst_pkt[54];
+            memcpy(rst_pkt, synack, 54);
+            rst_pkt[36] = 0x9C; rst_pkt[37] = 0x41; /* dport = 40001 */
+            rst_pkt[47] = 0x04; /* RST */
+            net_rx_frame(&ns, rst_pkt, sizeof(rst_pkt));
+            if (ns.sockets[s].state != TCP_CLOSED) {
+                fprintf(stderr, "FAIL: TCP RST did not close socket\n");
+                fails++;
+            }
+        } else {
+            fprintf(stderr, "FAIL: second TCP connect\n");
             fails++;
         }
     }
