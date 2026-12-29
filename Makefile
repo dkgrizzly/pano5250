@@ -26,6 +26,7 @@ SOC_RTL := \
 	rtl/periph/pano5250_uart.v \
 	rtl/periph/pano5250_spi.v \
 	rtl/periph/pano5250_timer.v \
+	rtl/audio/pano5250_audio.v \
 	rtl/soc/pano5250_soc.v
 
 TOP_RTL := \
@@ -61,6 +62,13 @@ fw-m1: dirs
 test-m0: font
 	$(IVERILOG) -g2001 -Wall -o $(BUILD_DIR)/tb_pano5250_m0.vvp $(TOP_RTL) sim/tb_pano5250_m0.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m0.vvp
+
+test-m2: font
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m2.vvp rtl/audio/pano5250_audio.v sim/tb_pano5250_m2.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_m2.vvp
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ui/setup_ui.c tests/test_m2_setup_ui.c -o $(BUILD_DIR)/test_m2_setup_ui
+	$(BUILD_DIR)/test_m2_setup_ui
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/ui/setup_ui.c -o $(BUILD_DIR)/setup_ui.o
 
 test-m1: font fw-m1
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m1.vvp $(SOC_RTL) sim/tb_pano5250_m1.v

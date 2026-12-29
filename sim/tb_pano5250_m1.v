@@ -35,8 +35,10 @@ module tb_pano5250_m1;
         .spi_clk    (spi_clk),
         .spi_mosi   (spi_mosi),
         .spi_miso   (spi_mosi), // loopback
-        .gpio_out   (gpio_out),
-        .gpio_in    (32'h1234_5678),
+        .gpio_out     (gpio_out),
+        .gpio_in      (32'h1234_5678),
+        .audio_scl_i  (1'b1),
+        .audio_sda_i  (1'b1),
         .d0_r       (d0_r),
         .d0_g       (d0_g),
         .d0_b       (d0_b),

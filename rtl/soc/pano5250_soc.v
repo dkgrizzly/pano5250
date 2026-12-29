@@ -15,7 +15,8 @@ module pano5250_soc #(
     parameter        SRAM_WORDS = 4096,   // 16 KB (G2) or 2048 = 8 KB (G1)
     parameter        SRAM_AW    = 12,     // log2(SRAM_WORDS)
     parameter        NUM_HEADS  = 2,
-    parameter [15:0] UART_DIV   = 16'd434
+    parameter [15:0] UART_DIV   = 16'd434,
+    parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
     input  wire        clk,
     input  wire        pix_clk,
@@ -34,6 +35,15 @@ module pano5250_soc #(
     // GPIO
     output wire [31:0] gpio_out,
     input  wire [31:0] gpio_in,
+
+    // Audio I2S & I2C (M2)
+    output wire        audio_bclk,
+    output wire        audio_daclrc,
+    output wire        audio_dacdat,
+    output wire        audio_scl_o,
+    output wire        audio_sda_o,
+    input  wire        audio_scl_i,
+    input  wire        audio_sda_i,
 
     // Display Head 0
     output wire [7:0]  d0_r,
@@ -87,6 +97,7 @@ module pano5250_soc #(
     wire sel_uart  = mem_valid && (mem_addr[31:12] == 20'h20000);
     wire sel_spi   = mem_valid && (mem_addr[31:12] == 20'h20001);
     wire sel_timer = mem_valid && (mem_addr[31:12] == 20'h20002);
+    wire sel_audio = mem_valid && (mem_addr[31:12] == 20'h20003);
 
     // ------------------------------------------------------------------
     // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
@@ -118,7 +129,7 @@ module pano5250_soc #(
     // ------------------------------------------------------------------
     // 3. Peripherals
     // ------------------------------------------------------------------
-    wire [31:0] uart_rdata, spi_rdata, timer_rdata;
+    wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata;
 
     pano5250_uart #(
         .DEFAULT_DIV (UART_DIV)
@@ -158,6 +169,25 @@ module pano5250_soc #(
         .rdata    (timer_rdata),
         .gpio_out (gpio_out),
         .gpio_in  (gpio_in)
+    );
+
+    pano5250_audio #(
+        .BCLK_DIV (AUDIO_DIV)
+    ) u_audio (
+        .clk        (clk),
+        .rst        (rst),
+        .sel        (sel_audio),
+        .addr       (mem_addr[3:0]),
+        .we         (bus_we),
+        .wdata      (mem_wdata),
+        .rdata      (audio_rdata),
+        .i2s_bclk   (audio_bclk),
+        .i2s_daclrc (audio_daclrc),
+        .i2s_dacdat (audio_dacdat),
+        .i2c_scl_o  (audio_scl_o),
+        .i2c_sda_o  (audio_sda_o),
+        .i2c_scl_i  (audio_scl_i),
+        .i2c_sda_i  (audio_sda_i)
     );
 
     // ------------------------------------------------------------------
@@ -298,6 +328,8 @@ module pano5250_soc #(
             mem_rdata = spi_rdata;
         else if (sel_timer)
             mem_rdata = timer_rdata;
+        else if (sel_audio)
+            mem_rdata = audio_rdata;
         else if (sel_disp0) begin
             case (mem_addr[3:2])
                 2'd0:    mem_rdata = d0_ctrl;
