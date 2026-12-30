@@ -33,6 +33,9 @@ module PLL_BASE #(
     parameter CLKOUT4_DIVIDE     = 1,
     parameter CLKOUT4_PHASE      = 0.0,
     parameter CLKOUT4_DUTY_CYCLE = 0.5,
+    parameter CLKOUT5_DIVIDE     = 1,
+    parameter CLKOUT5_PHASE      = 0.0,
+    parameter CLKOUT5_DUTY_CYCLE = 0.5,
     parameter CLKIN_PERIOD       = 10.0,
     parameter REF_JITTER         = 0.01
 ) (
@@ -45,6 +48,7 @@ module PLL_BASE #(
     output wire CLKOUT2,
     output wire CLKOUT3,
     output wire CLKOUT4,
+    output wire CLKOUT5,
     output wire LOCKED
 );
     wire _unused = CLKFBIN | RST;
@@ -54,6 +58,7 @@ module PLL_BASE #(
     assign CLKOUT2  = CLKIN;
     assign CLKOUT3  = CLKIN;
     assign CLKOUT4  = ~CLKIN;
+    assign CLKOUT5  = CLKIN;
     assign LOCKED   = 1'b1;
 endmodule
 

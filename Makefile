@@ -115,7 +115,7 @@ fw-g2-h1: dirs
 
 fw-g2-h2: dirs
 	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
-		-DNET_MAX_SOCKETS=1 -Ifw/include -T fw/boot/link_128k.ld $(H2_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g2_h2.elf
+		-DNET_MAX_SOCKETS=2 -Ifw/include -T fw/boot/link_128k.ld $(H2_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g2_h2.elf
 	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g2_h2.elf $(BUILD_DIR)/fw_g2_h2.bin
 	@ls -lh $(BUILD_DIR)/fw_g2_h2.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768

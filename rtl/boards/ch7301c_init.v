@@ -31,7 +31,7 @@ module ch7301c_init #(
         case (step_idx[2:0])
             3'd0: begin cur_reg = 8'h49; cur_val = 8'hC0; end // DVI active, DAC power down
             3'd1: begin cur_reg = 8'h1C; cur_val = 8'h00; end // 1x input clock, DDR
-            3'd2: begin cur_reg = 8'h1D; cur_val = 8'h47; end // Input clock delay
+            3'd2: begin cur_reg = 8'h1D; cur_val = 8'h48; end // Input clock delay (neutral center-aligned)
             3'd3: begin cur_reg = 8'h1F; cur_val = 8'h80; end // 12-bit DDR RGB888 (IDF=0)
             3'd4: begin cur_reg = 8'h21; cur_val = 8'h09; end // HSYNC/VSYNC pass-through
             3'd5: begin cur_reg = 8'h33; cur_val = 8'h06; end // PLL/TP (>65 MHz)

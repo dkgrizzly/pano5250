@@ -313,14 +313,16 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
             uint16_t sport = rd16be(pay);
             uint16_t dport = rd16be(pay + 2);
             uint32_t seq   = rd32be(pay + 4);
+            uint32_t ack   = rd32be(pay + 8);
             uint8_t  doff  = (uint8_t)((pay[12] >> 4) * 4u);
             uint8_t  flags = pay[13];
-            int i;
+            int i, matched = 0;
             if (doff < 20u || doff > pay_len) return;
             for (i = 0; i < NET_MAX_SOCKETS; i++) {
                 net_tcp_sock_t *s = &ns->sockets[i];
                 if (s->state != TCP_CLOSED && s->local_port == dport && s->remote_port == sport) {
                     uint16_t dlen = (uint16_t)(pay_len - doff);
+                    matched = 1;
                     if (flags & 0x04u) {
                         s->state = TCP_CLOSED;
                     } else if (s->state == TCP_SYN_SENT && (flags & 0x12u) == 0x12u) {
@@ -347,6 +349,21 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
                     }
                     break;
                 }
+            }
+            /* Reply with RFC 793 RST to close stale host sockets after reflashes */
+            if (!matched && !(flags & 0x04u) && memcmp(ip + 16, ns->local_ip, 4) == 0) {
+                uint8_t rst[20];
+                wr16be(rst, dport);
+                wr16be(rst + 2, sport);
+                wr32be(rst + 4, ack);
+                wr32be(rst + 8, 0u);
+                rst[12] = 0x50u;
+                rst[13] = 0x04u; /* RST */
+                wr16be(rst + 14, 0u);
+                wr16be(rst + 16, 0u);
+                wr16be(rst + 18, 0u);
+                wr16be(rst + 16, tcp_checksum(ns->local_ip, ip + 12, rst, 20u));
+                (void)tx_ipv4(ns, ip + 12, frame + 6, 6u, rst, 20u);
             }
         }
     }

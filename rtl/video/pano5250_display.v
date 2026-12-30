@@ -9,7 +9,7 @@
 //   - Hardware cursor (block/underline, steady/blink), OIA rule, split bar,
 //     and toggleable CRT scanline dimming
 //
-// Pipeline latency from internal timing generator to RGB/sync outputs: 3 cycles.
+// Pipeline latency from internal timing generator to RGB/sync outputs: 4 cycles.
 
 module pano5250_display #(
     parameter FONT_HEX = "build/font_8x16.hex"
@@ -368,13 +368,49 @@ module pano5250_display #(
         endcase
     end
 
-    wire [23:0] px_color = (oia_line || split_line) ? pal_rule
-                         : (px_on ? pal_fg : 24'h00_00_00);
-
     wire dim_scanline = scanline_en && s2_sub_y[0];
-    wire [7:0] out_r = dim_scanline ? {1'b0, px_color[23:17]} : px_color[23:16];
-    wire [7:0] out_g = dim_scanline ? {1'b0, px_color[15:9]}  : px_color[15:8];
-    wire [7:0] out_b = dim_scanline ? {1'b0, px_color[7:1]}   : px_color[7:0];
+
+    // Stage 3a: Register pixel decision and palette lookup to close >108 MHz timing
+    reg        s3_px_on;
+    reg        s3_rule_on;
+    reg [23:0] s3_pal_fg;
+    reg [23:0] s3_pal_rule;
+    reg        s3_dim;
+    reg        s3_active;
+    reg        s3_hsync;
+    reg        s3_vsync;
+    reg        s3_de;
+
+    always @(posedge pix_clk) begin
+        if (rst) begin
+            s3_px_on    <= 1'b0;
+            s3_rule_on  <= 1'b0;
+            s3_pal_fg   <= 24'd0;
+            s3_pal_rule <= 24'd0;
+            s3_dim      <= 1'b0;
+            s3_active   <= 1'b0;
+            s3_hsync    <= 1'b0;
+            s3_vsync    <= 1'b0;
+            s3_de       <= 1'b0;
+        end else begin
+            s3_px_on    <= px_on;
+            s3_rule_on  <= oia_line || split_line;
+            s3_pal_fg   <= pal_fg;
+            s3_pal_rule <= pal_rule;
+            s3_dim      <= dim_scanline;
+            s3_active   <= s2_de && s2_in_grid;
+            s3_hsync    <= s2_hsync;
+            s3_vsync    <= s2_vsync;
+            s3_de       <= s2_de;
+        end
+    end
+
+    // Stage 3b: Final RGB mux and scanline dimming
+    wire [23:0] px_color = s3_rule_on ? s3_pal_rule
+                         : (s3_px_on ? s3_pal_fg : 24'h00_00_00);
+    wire [7:0] out_r = s3_dim ? {1'b0, px_color[23:17]} : px_color[23:16];
+    wire [7:0] out_g = s3_dim ? {1'b0, px_color[15:9]}  : px_color[15:8];
+    wire [7:0] out_b = s3_dim ? {1'b0, px_color[7:1]}   : px_color[7:0];
 
     always @(posedge pix_clk) begin
         if (rst) begin
@@ -385,7 +421,7 @@ module pano5250_display #(
             vsync_out <= 1'b0;
             de_out    <= 1'b0;
         end else begin
-            if (s2_de && s2_in_grid) begin
+            if (s3_active) begin
                 rgb_r <= out_r;
                 rgb_g <= out_g;
                 rgb_b <= out_b;
@@ -394,9 +430,9 @@ module pano5250_display #(
                 rgb_g <= 8'd0;
                 rgb_b <= 8'd0;
             end
-            hsync_out <= s2_hsync;
-            vsync_out <= s2_vsync;
-            de_out    <= s2_de;
+            hsync_out <= s3_hsync;
+            vsync_out <= s3_vsync;
+            de_out    <= s3_de;
         end
     end
 

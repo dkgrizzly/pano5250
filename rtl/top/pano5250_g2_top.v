@@ -11,7 +11,7 @@ module pano5250_g2_top #(
     parameter BOOT_HEX      = "build/fw_g2_h2.hex",
     parameter FONT_HEX      = "build/font_8x16.hex",
     parameter BOARD_DZ22    = 0,
-    parameter NUM_HEADS     = 1,
+    parameter NUM_HEADS     = 2,
     parameter ENABLE_CRYPTO = 0
 ) (
     input  wire        osc_clk,
@@ -94,9 +94,13 @@ module pano5250_g2_top #(
         .rgb_r        (d0_r),
         .rgb_g        (d0_g),
         .rgb_b        (d0_b),
+        .rgb1_r       (d1_r),
+        .rgb1_g       (d1_g),
+        .rgb1_b       (d1_b),
         .dvi0_data    (dvi0_data),
         .dvi0_clk_p   (dvi0_clk_p),
         .dvi0_clk_n   (dvi0_clk_n),
+        .dvi1_data    (dvi1_data),
         .eth_mii_mode (eth_mii_mode),
         .eth_rxc      (eth_rxc),
         .eth_txc      (eth_txc),
@@ -204,7 +208,7 @@ module pano5250_g2_top #(
     );
 
     wire _unused_ok = |gpio_out[31:3] | |cpu_pc | usb_host_en | usb_tx_valid | |usb_tx_byte
-                    | |d1_r[3:0] | |d1_g[3:0] | |d1_b[3:0] | (BOARD_DZ22 != 0) | eth_rxer;
+                    | (BOARD_DZ22 != 0) | eth_rxer;
 
     // Status LEDs (active high on G2)
     assign led_red      = cpu_halted | gpio_out[0] | !ch_init_done;
@@ -225,7 +229,6 @@ module pano5250_g2_top #(
     assign dvi0_de      = d0_de;
     assign dvi0_reset_n = pll_locked;
 
-    assign dvi1_data    = {d1_r[7:4], d1_g[7:4], d1_b[7:4]};
     assign dvi1_hsync   = d1_hs;
     assign dvi1_vsync   = d1_vs;
     assign dvi1_de      = d1_de;

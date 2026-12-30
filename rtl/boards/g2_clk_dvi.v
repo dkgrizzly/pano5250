@@ -17,15 +17,23 @@ module g2_clk_dvi (
     output wire        dvi1_clk_p,
     output wire        pll_locked,
 
-    // RGB888 input (pix_clk domain)
+    // RGB888 input (pix_clk domain) for Head 0
     input  wire [7:0]  rgb_r,
     input  wire [7:0]  rgb_g,
     input  wire [7:0]  rgb_b,
+
+    // RGB888 input (pix_clk domain) for Head 1
+    input  wire [7:0]  rgb1_r,
+    input  wire [7:0]  rgb1_g,
+    input  wire [7:0]  rgb1_b,
 
     // CH7301C DVI0 12-bit DDR outputs
     output wire [11:0] dvi0_data,
     output wire        dvi0_clk_p,
     output wire        dvi0_clk_n,
+
+    // CH7301C DVI1 12-bit DDR outputs
+    output wire [11:0] dvi1_data,
 
     // Ethernet GMII/MII clock forwarding & MDIO IOBUF
     input  wire        eth_mii_mode,
@@ -51,8 +59,8 @@ module g2_clk_dvi (
     wire osc_ibuf, gmii_clk;
     wire eth_rxc_ibuf, eth_txc_ibuf;
     wire clkfb_out;
-    wire pix_raw, pix_n_raw, sys_raw, uhub_raw, uhub_n_raw;
-    wire pix_clk_n, uhub_clk, uhub_clk_n;
+    wire pix_raw, pix_n_raw, pix_90_raw, sys_raw, uhub_raw, uhub_n_raw;
+    wire pix_clk_n, pix_clk_90, uhub_clk, uhub_clk_n;
 
     IBUFG u_ibufg_osc (.I(osc_clk), .O(osc_ibuf));
 
@@ -78,6 +86,9 @@ module g2_clk_dvi (
         .CLKOUT4_DIVIDE     (27),
         .CLKOUT4_PHASE      (180.0),
         .CLKOUT4_DUTY_CYCLE (0.5),
+        .CLKOUT5_DIVIDE     (6),
+        .CLKOUT5_PHASE      (270.0),
+        .CLKOUT5_DUTY_CYCLE (0.5),
         .CLKIN_PERIOD       (8.000),
         .REF_JITTER         (0.010)
     ) u_pll (
@@ -90,11 +101,13 @@ module g2_clk_dvi (
         .CLKOUT2  (sys_raw),
         .CLKOUT3  (uhub_raw),
         .CLKOUT4  (uhub_n_raw),
+        .CLKOUT5  (pix_90_raw),
         .LOCKED   (pll_locked)
     );
 
     BUFG u_bufg_pix   (.I(pix_raw),    .O(pix_clk));
     BUFG u_bufg_pixn  (.I(pix_n_raw),  .O(pix_clk_n));
+    BUFG u_bufg_pix90 (.I(pix_90_raw), .O(pix_clk_90));
     BUFG u_bufg_sys   (.I(sys_raw),    .O(sys_clk));
     BUFG u_bufg_uhub  (.I(uhub_raw),   .O(uhub_clk));
     BUFG u_bufg_uhubn (.I(uhub_n_raw), .O(uhub_clk_n));
@@ -135,8 +148,10 @@ module g2_clk_dvi (
     // CH7301C IDF=0 12-bit DDR packing (verified on G2 Rev B capture):
     //   rising edge (D0)  = {R[7:0], G[7:4]}
     //   falling edge (D1) = {G[3:0], B[7:0]}
-    wire [11:0] d_rise = {rgb_r[7:0], rgb_g[7:4]};
-    wire [11:0] d_fall = {rgb_g[3:0], rgb_b[7:0]};
+    wire [11:0] d_rise  = {rgb_r[7:0],  rgb_g[7:4]};
+    wire [11:0] d_fall  = {rgb_g[3:0],  rgb_b[7:0]};
+    wire [11:0] d1_rise = {rgb1_r[7:0], rgb1_g[7:4]};
+    wire [11:0] d1_fall = {rgb1_g[3:0], rgb1_b[7:0]};
 
     genvar i;
     generate
@@ -155,6 +170,20 @@ module g2_clk_dvi (
                 .R  (1'b0),
                 .S  (1'b0)
             );
+            ODDR2 #(
+                .DDR_ALIGNMENT ("C0"),
+                .INIT          (1'b0),
+                .SRTYPE        ("ASYNC")
+            ) u_oddr_d1 (
+                .Q  (dvi1_data[i]),
+                .C0 (pix_clk),
+                .C1 (pix_clk_n),
+                .CE (1'b1),
+                .D0 (d1_rise[i]),
+                .D1 (d1_fall[i]),
+                .R  (1'b0),
+                .S  (1'b0)
+            );
         end
     endgenerate
 
@@ -164,8 +193,8 @@ module g2_clk_dvi (
         .SRTYPE        ("ASYNC")
     ) u_oddr_clk_p (
         .Q  (dvi0_clk_p),
-        .C0 (pix_clk),
-        .C1 (pix_clk_n),
+        .C0 (pix_clk_90),
+        .C1 (~pix_clk_90),
         .CE (1'b1),
         .D0 (1'b1),
         .D1 (1'b0),
@@ -179,8 +208,8 @@ module g2_clk_dvi (
         .SRTYPE        ("ASYNC")
     ) u_oddr_clk_n (
         .Q  (dvi0_clk_n),
-        .C0 (pix_clk),
-        .C1 (pix_clk_n),
+        .C0 (pix_clk_90),
+        .C1 (~pix_clk_90),
         .CE (1'b1),
         .D0 (1'b0),
         .D1 (1'b1),
@@ -194,8 +223,8 @@ module g2_clk_dvi (
         .SRTYPE        ("ASYNC")
     ) u_oddr_dvi1_clk (
         .Q  (dvi1_clk_p),
-        .C0 (pix_clk),
-        .C1 (pix_clk_n),
+        .C0 (pix_clk_90),
+        .C1 (~pix_clk_90),
         .CE (1'b1),
         .D0 (1'b1),
         .D1 (1'b0),
