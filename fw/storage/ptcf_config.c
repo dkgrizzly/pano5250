@@ -45,9 +45,9 @@ void ptcf_set_defaults(ptcf_config_t *cfg)
         cfg->profiles[i].remote_sap      = 0x04u;
         cfg->profiles[i].host_ip[0]      = 10u;
         cfg->profiles[i].host_ip[1]      = 25u;
-        cfg->profiles[i].host_ip[2]      = 48u;
-        cfg->profiles[i].host_ip[3]      = 233u;
-        cfg->profiles[i].host_port       = 2333u;
+        cfg->profiles[i].host_ip[2]      = 50u;
+        cfg->profiles[i].host_ip[3]      = 111u;
+        cfg->profiles[i].host_port       = 2323u;
         cfg->profiles[i].max_btu         = 1033u;
         cfg->profiles[i].pu_type         = 1u; /* PU 2.1 */
         cfg->profiles[i].active_initiate = 1u;

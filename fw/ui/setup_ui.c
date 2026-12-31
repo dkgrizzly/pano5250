@@ -137,8 +137,8 @@ void setup_ui_init(setup_ui_t *ui)
     ui->pu_type      = 1u;
     ui->sap          = 0x04u;
     ui->max_btu      = 1033u;
-    ui->host_ip[0]   = 10u; ui->host_ip[1]   = 25u; ui->host_ip[2]   = 48u; ui->host_ip[3]   = 233u;
-    ui->host_port    = 2333u;
+    ui->host_ip[0]   = 10u; ui->host_ip[1]   = 25u; ui->host_ip[2]   = 50u; ui->host_ip[3]   = 111u;
+    ui->host_port    = 2323u;
     ui->static_ip[0] = 10u; ui->static_ip[1] = 25u; ui->static_ip[2] = 50u; ui->static_ip[3] = 246u;
     ui->netmask[0]   = 255u; ui->netmask[1]  = 255u; ui->netmask[2]  = 252u; ui->netmask[3]  = 0u;
     ui->gateway[0]   = 10u; ui->gateway[1]   = 25u; ui->gateway[2]   = 48u; ui->gateway[3]   = 1u;
@@ -162,7 +162,7 @@ void setup_ui_sync_from_ptcf(setup_ui_t *ui, const ptcf_config_t *cfg)
     ui->sap          = cfg->profiles[0].local_sap;
     ui->max_btu      = cfg->profiles[0].max_btu ? cfg->profiles[0].max_btu : 1033u;
     ui->print_mode   = (uint8_t)(cfg->profiles[0].print_mode != 0u);
-    ui->host_port    = cfg->profiles[0].host_port ? cfg->profiles[0].host_port : 2333u;
+    ui->host_port    = cfg->profiles[0].host_port ? cfg->profiles[0].host_port : 2323u;
     memcpy(ui->static_ip, cfg->static_ip, 4);
     memcpy(ui->netmask,   cfg->netmask,   4);
     memcpy(ui->gateway,   cfg->gateway,   4);

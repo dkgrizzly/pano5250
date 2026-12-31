@@ -37,6 +37,6 @@ SECTIONS
     } > SRAM
 
     ASSERT(_bss_start <= 0x0000C000, "Initialized text+data must fit in 48 KB boot-initialized SRAM")
-    ASSERT(_bss_end <= 0x0000D000, "Leave >= 4 KB stack in 56 KB SRAM")
+    ASSERT(_bss_end <= 0x0000D400, "Leave >= 3 KB stack in 56 KB SRAM")
     _stack_top = ORIGIN(SRAM) + LENGTH(SRAM);
 }

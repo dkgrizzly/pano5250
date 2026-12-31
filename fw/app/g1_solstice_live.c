@@ -66,8 +66,8 @@ static uint8_t         g_esc_state      = 0u; /* 0=idle, 1=ESC, 2=CSI, 3=SS3 */
 static uint8_t         g_csi_arg        = 0u;
 static uint32_t        g_ms_now         = 0u;
 static uint32_t        g_ms_last_cyc    = 0u;
-static uint8_t         g_active_host_ip[4];
-static uint16_t        g_active_host_port = 2333u;
+static uint8_t         g_active_host_ip[4] = {10u, 25u, 50u, 111u};
+static uint16_t        g_active_host_port = 2323u;
 static uint8_t         g_conn_stage     = 0u; /* 0=dhcp/idle, 1=broker_arp, 2=broker_wait, 3=host_arp, 4=tcp */
 static uint8_t         g_stage_ticks    = 0u;
 static uint8_t         g_arp_target[4];
@@ -423,6 +423,16 @@ static void exit_setup_mode(void)
     g_in_setup = 0u;
     g_ui.edit_active = 0u;
     g_ui.exit_req = 0u;
+    if ((g_ui.dhcp != (g_cfg.use_dhcp != 0u)) ||
+        memcmp(g_ui.static_ip, g_cfg.static_ip, 4) != 0 ||
+        memcmp(g_ui.netmask,   g_cfg.netmask,   4) != 0 ||
+        memcmp(g_ui.gateway,   g_cfg.gateway,   4) != 0 ||
+        memcmp(g_ui.dns_ip,    g_cfg.dns_ip,    4) != 0 ||
+        memcmp(g_ui.host_ip,   g_cfg.profiles[0].host_ip, 4) != 0 ||
+        g_ui.host_port != g_cfg.profiles[0].host_port) {
+        setup_ui_sync_to_ptcf(&g_ui, &g_cfg);
+        g_net_dirty = 1u;
+    }
     apply_ui_settings();
     if (g_tn.records_rx > 0u) {
         flush_5250_screen();
@@ -630,7 +640,7 @@ static void service_net_and_tn5250(void)
 {
     poll_eth_rx();
     if (g_sock >= 0 && g_net.sockets[g_sock].state == TCP_ESTABLISHED) {
-        int n = net_tcp_recv(&g_net, g_sock, g_rx_frame, 512u);
+        int n = net_tcp_recv(&g_net, g_sock, g_rx_frame, (uint16_t)sizeof(g_rx_frame));
         if (n > 0) {
             tn5250_rx(&g_tn, g_rx_frame, (uint16_t)n);
             if (g_tn.records_rx != g_last_gds) {
@@ -669,10 +679,19 @@ static void reset_network_state(void)
         memcpy(g_net.dns_ip,  g_cfg.dns_ip,  4);
         g_net.udp_cb = udp_rx_cb;
         memset(&g_dhcp, 0, sizeof(g_dhcp));
-        memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-        g_active_host_port = g_cfg.profiles[0].host_port;
-        net_next_hop(&g_net, g_active_host_ip, g_arp_target);
-        g_conn_stage = 3u;
+        if (g_cfg.profiles[0].host_port == BROKER_DEFAULT_PORT) {
+            memcpy(g_dhcp.broker_ip, g_cfg.profiles[0].host_ip, 4);
+            g_dhcp.broker_port = BROKER_DEFAULT_PORT;
+            g_dhcp.broker_state = BROKER_ST_IDLE;
+            g_dhcp.broker_retries = 0u;
+            net_next_hop(&g_net, g_dhcp.broker_ip, g_arp_target);
+            g_conn_stage = 1u;
+        } else {
+            memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
+            g_active_host_port = g_cfg.profiles[0].host_port;
+            net_next_hop(&g_net, g_active_host_ip, g_arp_target);
+            g_conn_stage = 3u;
+        }
     }
 }
 
@@ -687,6 +706,15 @@ static void step_connection_fsm(void)
             uart_puts("DHCP OK\r\n");
             if (g_dhcp.opt224_valid) {
                 uart_puts("OPT224 OK\r\n");
+                g_net.peer_valid = 0u;
+                net_next_hop(&g_net, g_dhcp.broker_ip, g_arp_target);
+                g_stage_ticks = 0u;
+                g_conn_stage = 1u;
+            } else if (g_cfg.profiles[0].host_port == BROKER_DEFAULT_PORT) {
+                memcpy(g_dhcp.broker_ip, g_cfg.profiles[0].host_ip, 4);
+                g_dhcp.broker_port = BROKER_DEFAULT_PORT;
+                g_dhcp.broker_state = BROKER_ST_IDLE;
+                g_dhcp.broker_retries = 0u;
                 g_net.peer_valid = 0u;
                 net_next_hop(&g_net, g_dhcp.broker_ip, g_arp_target);
                 g_stage_ticks = 0u;
@@ -748,7 +776,8 @@ static void step_connection_fsm(void)
         } else if (g_dhcp.broker_state == BROKER_ST_FAIL || g_dhcp.broker_retries >= 4u) {
             uart_puts("BROKER FALLBACK\r\n");
             memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-            g_active_host_port = g_cfg.profiles[0].host_port;
+            g_active_host_port = (g_cfg.profiles[0].host_port == BROKER_DEFAULT_PORT)
+                                 ? 23u : g_cfg.profiles[0].host_port;
             g_net.peer_valid = 0u;
             net_next_hop(&g_net, g_active_host_ip, g_arp_target);
             g_conn_stage = 3u;

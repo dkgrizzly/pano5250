@@ -182,7 +182,11 @@ static int tx_tcp_seg(net_stack_t *ns, net_tcp_sock_t *s, uint8_t flags,
     wr32be(seg + 8, s->rcv_nxt);
     seg[12] = 0x50u;
     seg[13] = flags;
-    wr16be(seg + 14, 4096u);
+    {
+        uint16_t win = (uint16_t)((sizeof(s->rx_buf) > s->rx_len)
+                                  ? (sizeof(s->rx_buf) - s->rx_len) : 0u);
+        wr16be(seg + 14, win);
+    }
     wr16be(seg + 16, 0u);
     wr16be(seg + 18, 0u);
     if (len > 0u) memcpy(seg + 20, data, len);
