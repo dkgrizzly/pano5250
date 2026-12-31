@@ -66,5 +66,6 @@ typedef struct {
 void setup_ui_init(setup_ui_t *ui);
 void setup_ui_handle_key(setup_ui_t *ui, setup_key_t key);
 void setup_ui_render(const setup_ui_t *ui, uint16_t cells[SETUP_ROWS * SETUP_COLS]);
+void setup_ui_render_mmio(const setup_ui_t *ui, volatile uint32_t *mmio_cells);
 
 #endif /* PANO5250_UI_H */

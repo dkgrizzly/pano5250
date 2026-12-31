@@ -111,7 +111,12 @@ static void handle_gds_record(tn5250_client_t *c)
         const uint8_t *body = rec + 10u;
         uint16_t blen = (uint16_t)(rlen - 10u);
         if (c->is_printer && c->pr) {
+#ifndef TN5250_NO_PRINTER
             scs_print_feed(c->pr, body, blen);
+#else
+            (void)body;
+            (void)blen;
+#endif
         } else if (c->ds) {
             if (ds5250_process(c->ds, body, blen) == 1) {
                 /* Send 5250 Query Reply */

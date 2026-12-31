@@ -138,6 +138,41 @@ def fix_top_port_nets(edif: str) -> tuple[str, int]:
     return "".join(out), changes
 
 
+def apply_iob_false(edif: str) -> tuple[str, int]:
+    """Attach (property IOB (string \"FALSE\")) to ISP1760 usb_d/ext_rdata FFs."""
+    net_pat = re.compile(
+        r'\(net\s+\(rename\s+[^\s()]+\s+"[^"]*u_isp1760\.(?:usb_d_o\[\d+\]|usb_d_oe|ext_rdata\[\d+\])"\)\s+\(joined\b'
+    )
+    q_ref_re = re.compile(r"\(portRef\s+Q\s+\(instanceRef\s+([^\s()]+)\)\)")
+    target_insts: set[str] = set()
+    for m in net_pat.finditer(edif):
+        block = edif[m.start() : match_paren(edif, m.start()) + 1]
+        for qm in q_ref_re.finditer(block):
+            target_insts.add(qm.group(1))
+    if not target_insts:
+        return edif, 0
+
+    changes = 0
+    inst_re = re.compile(r"\(instance\s+\(rename\s+([^\s()]+)\s+\"[^\"]*\"\)")
+    out = []
+    pos = 0
+    for m in inst_re.finditer(edif):
+        iname = m.group(1)
+        if iname not in target_insts:
+            continue
+        start = m.start()
+        end = match_paren(edif, start)
+        block = edif[start : end + 1]
+        if "(property IOB " not in block:
+            block = block[:-1] + ' (property IOB (string "FALSE")))'
+            changes += 1
+        out.append(edif[pos:start])
+        out.append(block)
+        pos = end + 1
+    out.append(edif[pos:])
+    return "".join(out), changes
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"Usage: {sys.argv[0]} <file.edif>", file=sys.stderr)
@@ -147,9 +182,10 @@ def main() -> int:
         data = f.read()
     data, n_par = fix_ramb16_parity(data)
     data, n_net = fix_top_port_nets(data)
+    data, n_iob = apply_iob_false(data)
     with open(path, "w", encoding="ascii") as f:
         f.write(data)
-    print(f"fix_edif_ise: {path} (parity_refs={n_par}, top_nets={n_net})")
+    print(f"fix_edif_ise: {path} (parity_refs={n_par}, top_nets={n_net}, iob_false={n_iob})")
     return 0
 
 

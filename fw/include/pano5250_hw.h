@@ -113,4 +113,15 @@
 #define USB_ST_CRC_ERR      (1u << 4)
 #define USB_ST_PLL_LOCKED   (1u << 5)
 
+/* NXP ISP1760BE 16-bit Async Parallel Host & SMSC USB2513 Hub (G1) */
+#define ISP_USB_BASE          0x30000000u
+#define USB_BRIDGE_CTRL       PANO5250_REG32(ISP_USB_BASE + 0x40000u)
+#define USB_BRIDGE_STAT       PANO5250_REG32(ISP_USB_BASE + 0x40004u)
+#define UHUB_I2C_OUT          PANO5250_REG32(ISP_USB_BASE + 0x40008u)
+#define USB_BRIDGE_DCM_LOCKED (1u << 0)
+#define UHUB_I2C_SCL_OE_N     (1u << 0)
+#define UHUB_I2C_SDA_OE_N     (1u << 1)
+#define GPIO_USB_RST_N        (1u << 4)
+#define GPIO_UHUB_RST_N       (1u << 5)
+
 #endif /* PANO5250_HW_H */

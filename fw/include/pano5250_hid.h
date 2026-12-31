@@ -69,5 +69,7 @@ pano5250_key_event_t pano5250_hid_translate(uint8_t is_122key, uint8_t mods, uin
 void pano5250_mouse_init(pano5250_mouse_t *m);
 void pano5250_mouse_update(pano5250_mouse_t *m, int8_t dx, int8_t dy, uint8_t buttons,
                            uint8_t mode_timing, uint8_t mode_132);
+void pano5250_mouse_set_abs(pano5250_mouse_t *m, uint16_t abs_x, uint16_t abs_y, uint8_t buttons,
+                            uint8_t mode_timing, uint8_t mode_132);
 
 #endif /* PANO5250_HID_H */

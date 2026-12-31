@@ -35,6 +35,7 @@ SOC_RTL := \
 	rtl/crypto/pano5250_crypto_mmio.v \
 	rtl/periph/pano5250_usb_bridge.v \
 	rtl/periph/pano5250_ulpi_host.v \
+	rtl/periph/pano5250_isp1760_bridge.v \
 	rtl/soc/pano5250_soc.v
 
 TOP_RTL := \
@@ -53,10 +54,13 @@ FW_G1_LIVE_HEX := $(BUILD_DIR)/fw_g1_live.hex
 G1_LIVE_FW_SRCS := \
 	fw/boot/start.S \
 	fw/common/libc_mini.c \
+	fw/ui/setup_ui.c \
 	fw/ebcdic/codepages.c \
+	fw/input/hid_keymap.c \
+	fw/usb/isp1760_host.c \
+	fw/usb/hid_report.c \
 	fw/net/net_stack.c \
 	fw/ds5250/ds5250.c \
-	fw/print/scs_print.c \
 	fw/tn5250/tn5250.c \
 	fw/app/g1_solstice_live.c
 
@@ -138,13 +142,26 @@ fw-g2-h2: dirs
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768
 
 fw-g1-live: dirs
-	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -msave-restore -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+		-ffunction-sections -fdata-sections -Wl,--gc-sections \
 		-DNET_MAX_SOCKETS=1 -DNET_TCP_RX_BUF=1024 -DDS5250_MAX_ROWS=24 -DDS5250_MAX_COLS=80 \
-		-Ifw/include -T fw/boot/link_48k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
+		-DTN5250_NO_PRINTER -DTN5250_RX_RECORD_SIZE=1024 \
+		-DDS5250_NO_SAVE_BUF -DDS5250_MAX_FIELDS=32 -DDS5250_MAX_BTNS=8 \
+		-DHID_MAX_REPORTS=2 -DHID_MAX_SLOTS=3 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT -DHID_NO_MOUSE \
+		-Ifw/include -Ifw/usb -T fw/boot/link_48k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
 	riscv64-unknown-elf-size $(BUILD_DIR)/fw_g1_live.elf
 	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live.bin
 	@ls -lh $(BUILD_DIR)/fw_g1_live.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HEX) --words 8192
+
+test-g1-usb-rtl: dirs
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_g1_usb.vvp rtl/periph/pano5250_isp1760_bridge.v sim/tb_pano5250_g1_usb.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_g1_usb.vvp
+
+test-g1-usb-hid: dirs
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -DHID_REPORT_HOST_ONLY -Ifw/include -Ifw/usb \
+		fw/input/hid_keymap.c fw/usb/hid_report.c tests/test_g1_usb_hid.c -o $(BUILD_DIR)/test_g1_usb_hid
+	$(BUILD_DIR)/test_g1_usb_hid
 
 test-h3-usb: dirs
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_h3_ulpi.vvp rtl/periph/pano5250_ulpi_host.v sim/tb_pano5250_h3_ulpi.v
@@ -288,7 +305,7 @@ ise-g1:
 	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
 	cd $(BUILD_DIR)/ise_g1 && \
 	ngdbuild -aul -p $(G1_PART) -uc ../../constraints/pano_g1.ucf pano5250_g1.edif pano5250_g1.ngd && \
-	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 2 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
+	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 1 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
 	par -ol high -xe n -w pano5250_g1_map.ncd pano5250_g1.ncd pano5250_g1.pcf && \
 	$(PYTHON) ../../tools/g1_route_patch.py pano5250_g1.ncd pano5250_g1.pcf pano5250_g1.ncd && \
 	trce -v 3 -s 5 -n 5 -fastpaths pano5250_g1.ncd pano5250_g1.pcf -o pano5250_g1.twr && \

@@ -15,8 +15,12 @@
 #define DS5250_MAX_COLS   132
 #endif
 #define DS5250_MAX_CELLS  (DS5250_MAX_ROWS * DS5250_MAX_COLS)
+#ifndef DS5250_MAX_FIELDS
 #define DS5250_MAX_FIELDS 64
+#endif
+#ifndef DS5250_MAX_BTNS
 #define DS5250_MAX_BTNS   16
+#endif
 
 typedef enum {
     DS_MODEL_5251_11 = 0,
@@ -64,9 +68,11 @@ typedef struct {
     uint8_t        win_r0, win_c0, win_r1, win_c1;
     uint8_t        ebcdic[DS5250_MAX_CELLS];
     uint8_t        attr[DS5250_MAX_CELLS];   /* M0 RTL cell attr byte */
+#ifndef DS5250_NO_SAVE_BUF
     uint8_t        saved_ebcdic[DS5250_MAX_CELLS];
     uint8_t        saved_attr[DS5250_MAX_CELLS];
     uint8_t        has_saved;
+#endif
     ds5250_field_t fields[DS5250_MAX_FIELDS];
     uint16_t       field_count;
     ds5250_btn_t   buttons[DS5250_MAX_BTNS];

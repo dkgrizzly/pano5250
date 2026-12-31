@@ -4,7 +4,7 @@ Pano5250 is a clean-room terminal simulator for Pano Logic FPGA zero clients. It
 
 ## Project Status
 
-Milestones M0 through M10 are complete in simulation and host tests. Hardware bring-up on Pano Logic G2 Rev B passed for dual DVI, Gigabit Ethernet, TN5250, and USB HID. Hardware bring-up on Pano Logic G1 passed for single-head VGA, MII Ethernet, UART input, and live TN5250. The repository contains the RTL SoC, dual-head display engine, ULPI USB host, crypto cores, and RV32IM firmware.
+Milestones M0 through M10 are complete in simulation and host tests. Hardware bring-up on Pano Logic G2 Rev B passed for dual DVI, Gigabit Ethernet, TN5250, and USB HID. Hardware bring-up on Pano Logic G1 passed for single-head VGA, MII Ethernet, UART input, setup mode, USB keyboard, and live TN5250. G1 USB support uses the NXP ISP1760BE and SMSC USB2513 hardware with Boot and Report protocol keyboards. The G1 live build disables USB mouse support. The G1 firmware opens the IBM 3488 setup menu at boot. Press `Alt+S` on USB, `Ctrl+S` or `F12` on UART, or the front button to toggle setup mode. The repository contains the RTL SoC, dual-head display engine, ULPI USB host, ISP1760BE bridge, crypto cores, and RV32IM firmware.
 
 ## Target Hardware
 
@@ -43,7 +43,7 @@ You can set XID Format 0 or XID Format 3, `IDBLK`, `IDNUM`, MAC addresses, SAP v
 - **Keyboards**: PC 104-key USB HID keyboards and 122-key IBM terminal USB keyboards.
 - **Printers**: `IBM-3812-1` and SCS output to network LPR (TCP port 515) or raw TCP port 9100.
 - **Audio**: Alarm bell and IBM keyclick sounds through the WM8750 audio codec.
-- **Setup screen**: IBM 3488 style text menus that save configuration data in SPI flash.
+- **Setup screen**: IBM 3488 style text menus that apply display settings live and save configuration data in SPI flash.
 
 ## Directory Structure
 

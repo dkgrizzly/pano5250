@@ -59,7 +59,7 @@ def replace_net_pips(text: str, inst_name: str, pin_name: str, pips: list[str]) 
 
 
 _PIP_RE = re.compile(r"pip\s+(\S+)\s+(\S+)\s*->\s*(\S+)\s*,")
-_INT_RE = re.compile(r"^(?:CLB|BRAM\d_SMALL)_X(\d+)Y(\d+)$")
+_INT_RE = re.compile(r"^(?:CLB|BRAM\d_SMALL(?:_BRK)?)_X(\d+)Y(\d+)$")
 _BEG_RE = re.compile(r"^(?:([WENS])2|([NS])6)BEG(\d+)$")
 _DIR_XY = {"E": (1, 0), "W": (-1, 0), "N": (0, 1), "S": (0, -1)}
 _SKIP_SRC = ("F", "G", "BX", "BY", "CE", "SR", "CLK", "CIN", "COUT", "BRAM_", "MULT_")
@@ -98,6 +98,9 @@ def build_clb_index(text: str) -> tuple[dict[tuple[int, int], str], dict[str, se
             or (re.match(r"^[XY]Q?[0-3]$", s) and d.startswith("OMUX"))
         ):
             arcs.setdefault(s, set()).add(d)
+    for x in (1, 2):
+        for y in range(1, 77):
+            tiles.setdefault((x, y), f"CLB_X{x}Y{y}")
     return tiles, arcs, used
 
 
@@ -218,12 +221,21 @@ def splice_clb_wire(
             for t, s, _ in cur:
                 mt = _INT_RE.match(t) or re.search(r"_X(\d+)Y(\d+)$", t)
                 if mt and re.match(r"^[WENS][26](?:MID|END)(?:_[NSEW])?\d+$", s):
-                    wire_src.add((int(mt.group(1)), int(mt.group(2)), s))
+                    x0, y0 = int(mt.group(1)), int(mt.group(2))
+                    wire_src.add((x0, y0, s))
+                    ms = re.match(r"^([WENS][26](?:MID|END))_([NSEW])(\d+)$", s)
+                    if ms:
+                        sx, sy = _DIR_XY[ms.group(2)]
+                        wire_src.add((x0 - sx, y0 - sy, f"{ms.group(1)}{ms.group(3)}"))
             drop: set[tuple[str, str, str]] = set()
             for p in cur:
                 t, s, d = p
-                if t.startswith("LTERM_") and d.startswith("LTERM_"):
+                if t.startswith("LTERM") and d.startswith("LTERM_"):
                     if not any(s2 == d or s2 == d[6:] for (_, s2, _) in cur):
+                        drop.add(p)
+                    continue
+                if re.match(r"^L[HV]\d+$", d):
+                    if not any(s2 == d for (_, s2, _) in cur):
                         drop.add(p)
                     continue
                 if re.match(r"^OMUX(\d+)$", d):
@@ -547,11 +559,51 @@ def main() -> int:
                     "LIOIS_PCI_X0Y40 S2MID3 -> IOIS_G3_B1",
                 ],
             )
-        ensure_route(
-            "vga_hsync", "O1",
-            ("LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1",),
-            ["CLB_X1Y76 W2END2 -> W2BEG2", "LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1"],
-        )
+        def ensure_vga_hsync() -> None:
+            nonlocal text, need_par
+            if not has_inpin(text, "vga_hsync", "O1"):
+                return
+            sh_i, eh_i, blk_hs = find_net_block(text, "vga_hsync", "O1")
+            if "pip LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1" in blk_hs:
+                return
+            blk_hs2 = re.sub(r"  pip (?:TIOIS_X1Y77|UL_X0Y77) [^\n]*\n", "", blk_hs)
+            if blk_hs2 != blk_hs:
+                text = text[:sh_i] + blk_hs2 + text[eh_i:]
+                _, _, blk_hs = find_net_block(text, "vga_hsync", "O1")
+            pat_comp = re.compile(r"pip CLB_X1Y76 [^,\n]+ -> W2BEG2 ,")
+            for mb in list(re.finditer(r'(net\s+"[^"]+"[^;]*?;)', text, re.S)):
+                btxt = mb.group(1)
+                if btxt == blk_hs:
+                    continue
+                if pat_comp.search(btxt):
+                    bnew = re.sub(r"^  pip [^\n]*\n", "", btxt, flags=re.M)
+                    text = text[: mb.start(1)] + bnew + text[mb.end(1) :]
+                    need_par = True
+                    print("g1_route_patch: cleared competing net on CLB_X1Y76 W2BEG2 for vga_hsync.O1")
+                    break
+            res_hs = splice_clb_wire(
+                text,
+                "vga_hsync",
+                "O1",
+                1,
+                76,
+                "W2BEG2",
+                "LIOIS_X0Y76",
+                "IOIS_G3_B1",
+                ["LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1"],
+                build_clb_index(text),
+            )
+            if res_hs is not None:
+                text = res_hs
+                print("g1_route_patch: BFS-spliced vga_hsync.O1 -> LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1")
+                return
+            ensure_route(
+                "vga_hsync", "O1",
+                ("LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1",),
+                ["CLB_X1Y76 W2END2 -> W2BEG2", "LIOIS_X0Y76 W2MID2 -> IOIS_G3_B1"],
+            )
+
+        ensure_vga_hsync()
         def ensure_vga_vsync() -> None:
             nonlocal text
             if not has_inpin(text, "vga_vsync", "O1"):
@@ -601,7 +653,22 @@ def main() -> int:
                 ["LIOIS_X0Y75 W2MID4 -> S2BEG4", "LIOIS_X0Y74 S2MID4 -> IOIS_G3_B0"],
             )
 
+        def prune_vsync_antenna() -> None:
+            nonlocal text
+            if not has_inpin(text, "vga_vsync", "O1"):
+                return
+            sv_i, ev_i, blk_vs = find_net_block(text, "vga_vsync", "O1")
+            if (
+                "pip TIOIS_X3Y77 S2END4 -> S2BEG4 ," in blk_vs
+                and "pip CLB_X3Y76 N6END4 -> S2BEG4 ," in blk_vs
+            ):
+                blk_vs2 = re.sub(r"  pip CLB_X3Y76 N6END4 -> S2BEG4 ,\s*\n", "", blk_vs)
+                if blk_vs2 != blk_vs:
+                    text = text[:sv_i] + blk_vs2 + text[ev_i:]
+                    print("g1_route_patch: pruned dangling CLB_X3Y76 N6END4 -> S2BEG4 antenna on vga_vsync")
+
         ensure_vga_vsync()
+        prune_vsync_antenna()
 
         # 2. Top-edge BUFGMUX pixel clock switch (I0, I1, S)
         bufg_pix = find_inst_name(text, ("u_clk_vga.u_bufg_pix", "u_bufg_pix"))
@@ -654,6 +721,7 @@ def main() -> int:
                 if "pip CLKT_LL_X29Y77 CLKV_E2BEG4 -> CLKT_SELDUB2" in blk_s:
                     return
                 for chk_tile, chk_wire in (
+                    ("CLB_X24Y70", "E6BEG5"),
                     ("TIBUFS_X29Y77", "E2BEG4"),
                     ("DCM_TL_CENTER_X29Y76", "N2BEG4"),
                     ("DCM_TR_CENTER_X30Y76", "W2BEG4"),
@@ -687,14 +755,16 @@ def main() -> int:
 
             ensure_bufg_pix_s()
 
-        # 3. Ethernet left-edge IOIS_G3_B0 and MDIO tristate pads
+        # 3. Ethernet & USB left-edge IOIS_G3_B0 and MDIO tristate pads
         eth_b0_pads = (
             ("eth_rst_n",  "LIOIS_CLK_PCI_X0Y38"),
             ("eth_mdc",    "LIOIS_X0Y2"),
             ("eth_mdio",   "LIOIS_X0Y26"),
             ("eth_txen",   "LIOIS_X0Y4"),
             ("eth_txd[2]", "LIOIS_X0Y20"),
-            ("eth_txd[3]", "LIOIS_X0Y12"),
+            ("eth_txd[3]",   "LIOIS_X0Y12"),
+            ("usb_clkin",    "LIOIS_PCI_X0Y36"),
+            ("uhub_reset_n", "LIOIS_X0Y46"),
         )
         idx_state: tuple[dict[tuple[int, int], str], dict[str, set[str]], set[tuple[str, str]]] | None = None
 
@@ -902,13 +972,17 @@ def main() -> int:
                 text = f.read()
             need_par = False
             idx_state = None
-            # Re-splice any eth_b0 pad, uart_txd, vga_vsync, idt_strobe.BY, or eth_mdio.T1 that pass 1 par -k rerouted
+            # Re-splice any eth_b0 pad, uart_txd, vga_hsync, vga_vsync, idt_strobe.BY, or eth_mdio.T1 that pass 1 par -k rerouted
             ensure_uart_txd()
+            ensure_vga_hsync()
             ensure_vga_vsync()
+            prune_vsync_antenna()
             for pad, tile in eth_b0_pads:
                 ensure_g3_b0(pad, tile)
             ensure_idt_strobe_by()
             ensure_mdio_t1()
+            if bufg_pix:
+                ensure_bufg_pix_s()
 
         # 5. Unconditionally tie eth_txer O1_B to local VCC (bottom-left LIOIS IOIS_G3_B1 is stuck HIGH)
         if has_inpin(text, "eth_txer", "O1"):
@@ -939,24 +1013,30 @@ def main() -> int:
                 )
                 print("g1_route_patch: tied eth_txer.O1_B to local IOIS_VCC_WIRE")
 
-        # 6. Tie eth_refclk O2_B to local VCC if routed via dead OMUX_W1 -> IOIS_G4_B0
-        if has_inpin(text, "eth_refclk", "O2"):
-            s0, e0, g0_blk = find_net_block(text, "eth_refclk", "O2")
-            if "pip LIOIS_PCI_X0Y40 OMUX_W1 -> IOIS_G4_B0" in g0_blk:
-                g0_new = re.sub(r'  inpin "eth_refclk" O2 ,\s*\n', "", g0_blk)
-                g0_new = re.sub(r'  pip LIOIS_PCI_X0Y40 OMUX_W1 -> IOIS_G4_B0 ,\s*\n', "", g0_new)
-                text = text[:s0] + g0_new + text[e0:]
-                s1, e1, g1_blk = find_net_block(text, "eth_refclk", "O1")
-                idx = g1_blk.find("  pip ")
-                g1_new = g1_blk[:idx] + '  inpin "eth_refclk" O2 , \n' + g1_blk[idx:]
-                semi = g1_new.rfind(";")
-                g1_new = g1_new[:semi] + "  pip LIOIS_PCI_X0Y40 IOIS_VCC_WIRE -> IOIS_G4_B0 , \n" + g1_new[semi:]
-                text = text[:s1] + g1_new + text[e1:]
-                m_ref = re.search(r'(inst\s+"eth_refclk"[^;]*?;)', text, re.DOTALL)
-                if m_ref:
-                    rnew = re.sub(r"\bO2INV::O2\b", "O2INV::O2_B", m_ref.group(1), count=1)
-                    text = text[: m_ref.start(1)] + rnew + text[m_ref.end(1) :]
-                print("g1_route_patch: tied eth_refclk.O2_B to local IOIS_VCC_WIRE")
+        # 6. Tie eth_refclk.O2_B and uhub_clkin.O2_B to local VCC if routed via dead OMUX_W* -> IOIS_G4_B0
+        def tie_oddr_o2_vcc(pad: str, tile: str) -> None:
+            nonlocal text
+            if not has_inpin(text, pad, "O2"):
+                return
+            s0, e0, g0_blk = find_net_block(text, pad, "O2")
+            if not re.search(rf"pip {re.escape(tile)} OMUX_W\d+ -> IOIS_G4_B0", g0_blk):
+                return
+            g0_new = re.sub(rf'  inpin "{re.escape(pad)}" O2 ,\s*\n', "", g0_blk)
+            g0_new = re.sub(rf"  pip {re.escape(tile)} OMUX_W\d+ -> IOIS_G4_B0 ,\s*\n", "", g0_new)
+            text = text[:s0] + g0_new + text[e0:]
+            s1, e1, g1_blk = find_net_block(text, pad, "O1")
+            idx = g1_blk.find("  pip ")
+            g1_new = g1_blk[:idx] + f'  inpin "{pad}" O2 , \n' + g1_blk[idx:]
+            semi = g1_new.rfind(";")
+            g1_new = g1_new[:semi] + f"  pip {tile} IOIS_VCC_WIRE -> IOIS_G4_B0 , \n" + g1_new[semi:]
+            text = text[:s1] + g1_new + text[e1:]
+            m_pad = re.search(r'(inst\s+"' + re.escape(pad) + r'"[^;]*?;)', text, re.DOTALL)
+            if m_pad:
+                pnew = re.sub(r"\bO2INV::O2\b", "O2INV::O2_B", m_pad.group(1), count=1)
+                text = text[: m_pad.start(1)] + pnew + text[m_pad.end(1) :]
+            print(f"g1_route_patch: tied {pad}.O2_B to local IOIS_VCC_WIRE")
+
+        tie_oddr_o2_vcc("eth_refclk", "LIOIS_PCI_X0Y40")
 
         # 7. Move eth_txd[0..1] to combinational OMUX::O2 / IOIS_G4_B1 and match eth_txd[2..3]/eth_txen
         for pad, tile in (("eth_txd[0]", "LIOIS_X0Y12"), ("eth_txd[1]", "LIOIS_X0Y20")):
@@ -983,6 +1063,7 @@ def main() -> int:
                 with open(in_pcf, "w", encoding="utf-8") as f:
                     f.write(pcf_new)
 
+        prune_vsync_antenna()
         with open(xdl_mod, "w", encoding="utf-8") as f:
             f.write(text)
         run_cmd(["xdl", "-xdl2ncd", "-force", xdl_mod, ncd_mod])

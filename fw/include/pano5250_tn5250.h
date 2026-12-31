@@ -27,6 +27,10 @@ typedef int (*tn5250_tx_fn)(void *ctx, const uint8_t *data, uint16_t len);
 #define OPT_EOR     25u
 #define OPT_NEW_ENV 39u
 
+#ifndef TN5250_RX_RECORD_SIZE
+#define TN5250_RX_RECORD_SIZE 2048
+#endif
+
 typedef struct {
     ds5250_t      *ds;
     scs_printer_t *pr;
@@ -35,7 +39,7 @@ typedef struct {
     char           term_type[24];
     uint16_t       codepage_ccsid;
     uint8_t        eor_enabled;
-    uint8_t        rx_record[2048];
+    uint8_t        rx_record[TN5250_RX_RECORD_SIZE];
     uint16_t       rx_len;
     uint8_t        in_iac;
     uint8_t        iac_cmd;

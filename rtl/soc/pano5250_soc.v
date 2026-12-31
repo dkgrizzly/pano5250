@@ -18,9 +18,10 @@ module pano5250_soc #(
     parameter        SRAM_HI_AW    = 12,     // log2(SRAM_HI_WORDS)
     parameter        NUM_HEADS     = 2,
     parameter        ENABLE_CRYPTO = 1,
-    parameter        USE_GMII_ETH  = 0,
-    parameter        USE_ULPI_USB  = 0,
-    parameter        VGA_640X480   = 0,
+    parameter        USE_GMII_ETH    = 0,
+    parameter        USE_ULPI_USB    = 0,
+    parameter        USE_ISP1760_USB = 0,
+    parameter        VGA_640X480     = 0,
     parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
@@ -69,6 +70,21 @@ module pano5250_soc #(
     output wire [7:0]  ulpi_data_o,
     input  wire [7:0]  ulpi_data_i,
     output wire        ulpi_data_t,
+
+    // NXP ISP1760BE 16-bit async parallel host & SMSC USB2513 I2C (G1)
+    input  wire        usb_dcm_locked,
+    output wire        usb_cs_n,
+    output wire        usb_rd_n,
+    output wire        usb_wr_n,
+    output wire [17:1] usb_a,
+    output wire [15:0] usb_d_o,
+    input  wire [15:0] usb_d_i,
+    output wire        usb_d_oe,
+    input  wire        uhub_hs_ind,
+    output wire        uhub_scl_oe_n,
+    input  wire        uhub_scl_i,
+    output wire        uhub_sda_oe_n,
+    input  wire        uhub_sda_i,
 
     // Ethernet MAC PHY byte stream (M4 / H2)
     input  wire        eth_tx_clk,
@@ -139,6 +155,7 @@ module pano5250_soc #(
     wire sel_eth    = mem_valid && (mem_addr[31:12] == 20'h20004);
     wire sel_crypto = mem_valid && (mem_addr[31:12] == 20'h20005) && (ENABLE_CRYPTO == 1);
     wire sel_usb    = mem_valid && (mem_addr[31:12] == 20'h20006);
+    wire sel_isp    = mem_valid && (mem_addr[31:20] == 12'h300) && (USE_ISP1760_USB == 1);
 
     // ------------------------------------------------------------------
     // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
@@ -219,6 +236,8 @@ module pano5250_soc #(
     // 3. Peripherals
     // ------------------------------------------------------------------
     wire [31:0] uart_rdata, spi_rdata, timer_rdata, audio_rdata, eth_rdata, crypto_rdata, usb_rdata;
+    wire [31:0] isp_rdata;
+    wire        isp_ready;
 
     pano5250_uart #(
         .DEFAULT_DIV (UART_DIV)
@@ -534,7 +553,50 @@ module pano5250_soc #(
     // ------------------------------------------------------------------
     // 5. Read data & ready mux
     // ------------------------------------------------------------------
-    assign mem_ready = sel_sram ? sram_ready_r : mem_valid;
+    assign mem_ready = sel_sram ? sram_ready_r : (sel_isp ? isp_ready : mem_valid);
+
+    generate
+        if (USE_ISP1760_USB == 1) begin : gen_usb_isp1760
+            pano5250_isp1760_bridge #(
+                .CLK_MHZ (25)
+            ) u_isp1760 (
+                .clk            (clk),
+                .rst            (rst),
+                .usb_dcm_locked (usb_dcm_locked),
+                .sel            (sel_isp),
+                .addr           (mem_addr[18:0]),
+                .wdata          (mem_wdata),
+                .wstrb          (mem_wstrb),
+                .rdata          (isp_rdata),
+                .ready          (isp_ready),
+                .usb_cs_n       (usb_cs_n),
+                .usb_rd_n       (usb_rd_n),
+                .usb_wr_n       (usb_wr_n),
+                .usb_irq        (usb_irq_i),
+                .usb_a          (usb_a),
+                .usb_d_o        (usb_d_o),
+                .usb_d_i        (usb_d_i),
+                .usb_d_oe       (usb_d_oe),
+                .uhub_hs_ind    (uhub_hs_ind),
+                .uhub_scl_oe_n  (uhub_scl_oe_n),
+                .uhub_scl_i     (uhub_scl_i),
+                .uhub_sda_oe_n  (uhub_sda_oe_n),
+                .uhub_sda_i     (uhub_sda_i)
+            );
+        end else begin : gen_no_isp1760
+            assign isp_rdata     = 32'd0;
+            assign isp_ready     = 1'b1;
+            assign usb_cs_n      = 1'b1;
+            assign usb_rd_n      = 1'b1;
+            assign usb_wr_n      = 1'b1;
+            assign usb_a         = 17'd0;
+            assign usb_d_o       = 16'd0;
+            assign usb_d_oe      = 1'b0;
+            assign uhub_scl_oe_n = 1'b1;
+            assign uhub_sda_oe_n = 1'b1;
+            wire _unused_isp = usb_dcm_locked | |usb_d_i | uhub_hs_ind | uhub_scl_i | uhub_sda_i;
+        end
+    endgenerate
 
     always @(*) begin
         if (sel_sram)
@@ -553,6 +615,8 @@ module pano5250_soc #(
             mem_rdata = crypto_rdata;
         else if (sel_usb)
             mem_rdata = usb_rdata;
+        else if (sel_isp)
+            mem_rdata = isp_rdata;
         else if (sel_disp0) begin
             case (mem_addr[3:2])
                 2'd0:    mem_rdata = d0_ctrl;

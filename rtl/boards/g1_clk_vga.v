@@ -51,10 +51,24 @@ module g1_clk_vga (
     input  wire [3:0] eth_txd_i,
     output wire       eth_txen,
     output wire [3:0] eth_txd,
-    input  wire       eth_mdio_o,
-    input  wire       eth_mdio_oe,
-    output wire       eth_mdio_i,
-    inout  wire       eth_mdio
+    input  wire        eth_mdio_o,
+    input  wire        eth_mdio_oe,
+    output wire        eth_mdio_i,
+    inout  wire        eth_mdio,
+
+    // USB2513 hub (24 MHz) & ISP1760BE host (12 MHz) clocks and bidirectional IOBUFs
+    output wire        uhub_clkin,
+    output wire        usb_clkin,
+    input  wire [15:0] usb_d_o,
+    input  wire        usb_d_oe,
+    output wire [15:0] usb_d_i,
+    inout  wire [15:0] usb_d,
+    input  wire        uhub_scl_oe_n,
+    output wire        uhub_scl_i,
+    inout  wire        uhub_scl,
+    input  wire        uhub_sda_oe_n,
+    output wire        uhub_sda_i,
+    inout  wire        uhub_sda
 );
 
     wire clk_100_in;
@@ -285,6 +299,60 @@ module g1_clk_vga (
         .O  (mdio_i_raw),
         .T  (!eth_mdio_oe),
         .IO (eth_mdio)
+    );
+
+    // 24.000 MHz clock forwarding for SMSC USB2513 hub (pin L2)
+    ODDR2 #(
+        .DDR_ALIGNMENT ("NONE"),
+        .INIT          (1'b0),
+        .SRTYPE        ("SYNC")
+    ) u_oddr_uhub_clkin (
+        .Q  (uhub_clkin),
+        .C0 (clk_24),
+        .C1 (~clk_24),
+        .CE (1'b1),
+        .D0 (1'b1),
+        .D1 (1'b0),
+        .R  (1'b0),
+        .S  (1'b0)
+    );
+
+    // 12.000 MHz clock divider for NXP ISP1760BE (pin K6, fabric FF)
+    wire usb_clk12_q;
+    (* IOB = "FALSE", KEEP = "TRUE" *)
+    FDCE #(.INIT(1'b0)) u_usb_clk12_ff (
+        .C   (clk_24),
+        .CE  (1'b1),
+        .CLR (1'b0),
+        .D   (~usb_clk12_q),
+        .Q   (usb_clk12_q)
+    );
+    assign usb_clkin = usb_clk12_q;
+
+    genvar bi;
+    generate
+        for (bi = 0; bi < 16; bi = bi + 1) begin : gen_usb_d_iob
+            IOBUF u_iobuf_usb_d (
+                .I  (usb_d_o[bi]),
+                .O  (usb_d_i[bi]),
+                .T  (!usb_d_oe),
+                .IO (usb_d[bi])
+            );
+        end
+    endgenerate
+
+    IOBUF u_iobuf_uhub_scl (
+        .I  (1'b0),
+        .O  (uhub_scl_i),
+        .T  (uhub_scl_oe_n),
+        .IO (uhub_scl)
+    );
+
+    IOBUF u_iobuf_uhub_sda (
+        .I  (1'b0),
+        .O  (uhub_sda_i),
+        .T  (uhub_sda_oe_n),
+        .IO (uhub_sda)
     );
 
 endmodule

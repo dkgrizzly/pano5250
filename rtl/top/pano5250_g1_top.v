@@ -33,9 +33,20 @@ module pano5250_g1_top #(
     output wire        idt_strobe,
     input  wire        idt_clk1,
 
-    // USB peripheral resets held inactive
+    // USB host controller (NXP ISP1760BE) and hub (SMSC USB2513)
+    output wire        usb_cs_n,
+    output wire        usb_rd_n,
+    output wire        usb_wr_n,
+    input  wire        usb_irq,
     output wire        usb_reset_n,
+    output wire        usb_clkin,
+    output wire [16:0] usb_a, // usb_a[16:0] maps to ISP1760BE A[17:1]
+    inout  wire [15:0] usb_d,
+    output wire        uhub_clkin,
+    inout  wire        uhub_sda,
+    inout  wire        uhub_scl,
     output wire        uhub_reset_n,
+    input  wire        uhub_hs_ind,
 
     // Ethernet PHY (Micrel KSZ8721BL 10/100 MII + MDIO)
     output wire        eth_refclk,
@@ -74,9 +85,11 @@ module pano5250_g1_top #(
     wire [15:0] pix_ticks;
     wire        soc_uart_txd, soc_uart_rxd;
     wire [7:0]  eth_txd8;
+    wire [15:0] usb_d_o, usb_d_i;
+    wire        usb_d_oe, uhub_scl_oe_n, uhub_scl_i, uhub_sda_oe_n, uhub_sda_i;
 
-    assign usb_reset_n  = 1'b1;
-    assign uhub_reset_n = 1'b1;
+    assign usb_reset_n  = gpio_out[4];
+    assign uhub_reset_n = gpio_out[5];
 
     // SoC power-on reset synchronized to sys_clk (button on R7 rests HIGH on G1)
     wire      btn_pressed = ~button;
@@ -123,7 +136,19 @@ module pano5250_g1_top #(
         .eth_mdio_o     (eth_mdio_o),
         .eth_mdio_oe    (eth_mdio_oe),
         .eth_mdio_i     (eth_mdio_i),
-        .eth_mdio       (eth_mdio)
+        .eth_mdio       (eth_mdio),
+        .uhub_clkin     (uhub_clkin),
+        .usb_clkin      (usb_clkin),
+        .usb_d_o        (usb_d_o),
+        .usb_d_oe       (usb_d_oe),
+        .usb_d_i        (usb_d_i),
+        .usb_d          (usb_d),
+        .uhub_scl_oe_n  (uhub_scl_oe_n),
+        .uhub_scl_i     (uhub_scl_i),
+        .uhub_scl       (uhub_scl),
+        .uhub_sda_oe_n  (uhub_sda_oe_n),
+        .uhub_sda_i     (uhub_sda_i),
+        .uhub_sda       (uhub_sda)
     );
 
     // Autonomous IDT ICS307M-02LF configuration with closed-loop 108 MHz verify
@@ -170,13 +195,14 @@ module pano5250_g1_top #(
         .SRAM_AW       (13),
         .SRAM_HI_WORDS (4096),
         .SRAM_HI_AW    (12),
-        .NUM_HEADS     (1),
-        .ENABLE_CRYPTO (0),
-        .USE_GMII_ETH  (1),
-        .USE_ULPI_USB  (0),
-        .VGA_640X480   (0),
-        .UART_DIV      (16'd217),
-        .AUDIO_DIV     (16'd8)
+        .NUM_HEADS       (1),
+        .ENABLE_CRYPTO   (0),
+        .USE_GMII_ETH    (1),
+        .USE_ULPI_USB    (0),
+        .USE_ISP1760_USB (1),
+        .VGA_640X480     (0),
+        .UART_DIV        (16'd217),
+        .AUDIO_DIV       (16'd8)
     ) u_soc (
         .clk             (sys_clk),
         .pix_clk         (pix_clk),
@@ -200,7 +226,7 @@ module pano5250_g1_top #(
         .usb_host_en     (usb_host_en),
         .usb_phy_rst     (usb_phy_rst),
         .uhub_reset_n    (uhub_reset_n_nc),
-        .usb_irq_i       (1'b0),
+        .usb_irq_i       (usb_irq),
         .usb_tx_byte     (usb_tx_byte),
         .usb_tx_valid    (usb_tx_valid),
         .usb_rx_byte     (8'd0),
@@ -213,6 +239,19 @@ module pano5250_g1_top #(
         .ulpi_data_o     (ulpi_data_o_nc),
         .ulpi_data_i     (8'd0),
         .ulpi_data_t     (ulpi_data_t_nc),
+        .usb_dcm_locked  (usb_dcm_locked),
+        .usb_cs_n        (usb_cs_n),
+        .usb_rd_n        (usb_rd_n),
+        .usb_wr_n        (usb_wr_n),
+        .usb_a           (usb_a),
+        .usb_d_o         (usb_d_o),
+        .usb_d_i         (usb_d_i),
+        .usb_d_oe        (usb_d_oe),
+        .uhub_hs_ind     (uhub_hs_ind),
+        .uhub_scl_oe_n   (uhub_scl_oe_n),
+        .uhub_scl_i      (uhub_scl_i),
+        .uhub_sda_oe_n   (uhub_sda_oe_n),
+        .uhub_sda_i      (uhub_sda_i),
         .eth_tx_clk      (eth_tx_clk),
         .eth_rx_clk      (eth_rx_clk),
         .eth_mii_mode    (eth_mii_mode_nc),
@@ -240,7 +279,7 @@ module pano5250_g1_top #(
         .cpu_pc          (cpu_pc)
     );
 
-    wire _unused_ok = |gpio_out[31:3] | |cpu_pc | |eth_txd8[7:4]
+    wire _unused_ok = |gpio_out[31:6] | gpio_out[3] | |cpu_pc | |eth_txd8[7:4]
                     | eth_mii_mode_nc
                     | uhub_reset_n_nc | ulpi_stp_nc | ulpi_data_t_nc | |ulpi_data_o_nc
                     | |d1_r | |d1_g | |d1_b | d1_hs | d1_vs | d1_de

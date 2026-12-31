@@ -136,7 +136,7 @@ void pano5250_mouse_init(pano5250_mouse_t *m)
     m->prev_btn   = 0;
 }
 
-void pano5250_mouse_update(pano5250_mouse_t *m, int8_t dx, int8_t dy, uint8_t buttons,
+static void mouse_apply_xy(pano5250_mouse_t *m, int16_t nx, int16_t ny, uint8_t buttons,
                            uint8_t mode_timing, uint8_t mode_132)
 {
     int16_t max_w = mode_timing ? 1680 : 1280;
@@ -146,8 +146,7 @@ void pano5250_mouse_update(pano5250_mouse_t *m, int8_t dx, int8_t dy, uint8_t bu
     int16_t cw    = mode_132 ? 9 : 16;
     int16_t cols  = mode_132 ? 132 : 80;
     int16_t rows  = mode_132 ? 27 : 24;
-    int16_t nx = (int16_t)(m->x + dx);
-    int16_t ny = (int16_t)(m->y + dy);
+    int16_t gx, gy, c, r;
 
     if (nx < 0) nx = 0;
     if (nx >= max_w) nx = (int16_t)(max_w - 1);
@@ -156,17 +155,27 @@ void pano5250_mouse_update(pano5250_mouse_t *m, int8_t dx, int8_t dy, uint8_t bu
     m->x = nx;
     m->y = ny;
 
-    {
-        int16_t gx = (int16_t)(nx - x_off);
-        int16_t gy = (int16_t)(ny - y_off);
-        int16_t c  = (gx < 0) ? 0 : (int16_t)(gx / cw);
-        int16_t r  = (gy < 0) ? 0 : (int16_t)(gy / 32);
-        if (c >= cols) c = (int16_t)(cols - 1);
-        if (r >= rows) r = (int16_t)(rows - 1);
-        m->col = (uint8_t)c;
-        m->row = (uint8_t)r;
-    }
+    gx = (int16_t)(nx - x_off);
+    gy = (int16_t)(ny - y_off);
+    c  = (gx < 0) ? 0 : (int16_t)(gx / cw);
+    r  = (gy < 0) ? 0 : (int16_t)(gy / 32);
+    if (c >= cols) c = (int16_t)(cols - 1);
+    if (r >= rows) r = (int16_t)(rows - 1);
+    m->col = (uint8_t)c;
+    m->row = (uint8_t)r;
 
     m->left_click = (uint8_t)(((buttons & 1u) != 0u) && ((m->prev_btn & 1u) == 0u));
     m->prev_btn   = buttons;
+}
+
+void pano5250_mouse_update(pano5250_mouse_t *m, int8_t dx, int8_t dy, uint8_t buttons,
+                           uint8_t mode_timing, uint8_t mode_132)
+{
+    mouse_apply_xy(m, (int16_t)(m->x + dx), (int16_t)(m->y + dy), buttons, mode_timing, mode_132);
+}
+
+void pano5250_mouse_set_abs(pano5250_mouse_t *m, uint16_t abs_x, uint16_t abs_y, uint8_t buttons,
+                            uint8_t mode_timing, uint8_t mode_132)
+{
+    mouse_apply_xy(m, (int16_t)abs_x, (int16_t)abs_y, buttons, mode_timing, mode_132);
 }

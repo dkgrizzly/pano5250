@@ -344,15 +344,19 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
                 break;
             }
             case CMD_SAVE_SCR:
+#ifndef DS5250_NO_SAVE_BUF
                 memcpy(ds->saved_ebcdic, ds->ebcdic, sizeof(ds->ebcdic));
                 memcpy(ds->saved_attr, ds->attr, sizeof(ds->attr));
                 ds->has_saved = 1u;
+#endif
                 break;
             case CMD_RESTORE_SCR:
+#ifndef DS5250_NO_SAVE_BUF
                 if (ds->has_saved) {
                     memcpy(ds->ebcdic, ds->saved_ebcdic, sizeof(ds->ebcdic));
                     memcpy(ds->attr, ds->saved_attr, sizeof(ds->attr));
                 }
+#endif
                 break;
             case CMD_WSF:
                 build_query_reply(ds);

@@ -173,8 +173,9 @@ module pano5250_g2_top #(
         .SRAM_AW       (15),
         .NUM_HEADS     (NUM_HEADS),
         .ENABLE_CRYPTO (ENABLE_CRYPTO),
-        .USE_GMII_ETH  (1),
-        .USE_ULPI_USB  (1),
+        .USE_GMII_ETH    (1),
+        .USE_ULPI_USB    (1),
+        .USE_ISP1760_USB (0),
         .UART_DIV      (16'd434),
         .AUDIO_DIV     (16'd16)
     ) u_soc (
@@ -213,6 +214,21 @@ module pano5250_g2_top #(
         .ulpi_data_o     (ulpi_data_o),
         .ulpi_data_i     (ulpi_data_i),
         .ulpi_data_t     (ulpi_data_t),
+        .usb_dcm_locked  (1'b0),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .usb_cs_n        (),
+        .usb_rd_n        (),
+        .usb_wr_n        (),
+        .usb_a           (),
+        .usb_d_o         (),
+        .usb_d_i         (16'd0),
+        .usb_d_oe        (),
+        .uhub_hs_ind     (1'b0),
+        .uhub_scl_oe_n   (),
+        .uhub_scl_i      (1'b1),
+        .uhub_sda_oe_n   (),
+        .uhub_sda_i      (1'b1),
+        /* verilator lint_on PINCONNECTEMPTY */
         .eth_tx_clk   (eth_tx_clk),
         .eth_rx_clk   (eth_rx_clk),
         .eth_mii_mode (eth_mii_mode),
