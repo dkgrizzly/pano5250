@@ -49,7 +49,12 @@ module pano5250_g2_top #(
     output wire        audio_scl,
     output wire        audio_sda,
 
-    // USB sideband (ULPI PHY reset / USB2514 hub clock & reset)
+    // USB PHY (SMSC USB3300 ULPI) & 4-port hub (SMSC USB2514)
+    input  wire        ulpi_clk,
+    input  wire        ulpi_dir,
+    input  wire        ulpi_nxt,
+    output wire        ulpi_stp,
+    inout  wire [7:0]  ulpi_data,
     output wire        usb_reset,
     output wire        uhub_reset_n,
     output wire        uhub_clkin,
@@ -78,7 +83,12 @@ module pano5250_g2_top #(
 
     wire sys_clk, pix_clk, pll_locked;
     wire eth_tx_clk, eth_rx_clk, eth_mii_mode;
+    wire eth_txen_soc;
+    wire [7:0] eth_txd_soc;
     wire eth_mdio_o, eth_mdio_oe, eth_mdio_i;
+    wire ulpi_clk_buf, ulpi_pll_locked;
+    wire [7:0] ulpi_data_o, ulpi_data_i;
+    wire ulpi_data_t, soc_uhub_reset_n;
     wire enc_scl_oe, enc_sda_oe, enc_scl_i, enc_sda_i;
     wire ch_init_done;
     wire [7:0] d0_r, d0_g, d0_b, d1_r, d1_g, d1_b;
@@ -104,13 +114,25 @@ module pano5250_g2_top #(
         .eth_mii_mode (eth_mii_mode),
         .eth_rxc      (eth_rxc),
         .eth_txc      (eth_txc),
+        .eth_txen_i   (eth_txen_soc),
+        .eth_txd_i    (eth_txd_soc),
         .eth_tx_clk   (eth_tx_clk),
         .eth_rx_clk   (eth_rx_clk),
         .eth_gtx_clk  (eth_gtx_clk),
+        .eth_txen     (eth_txen),
+        .eth_txd      (eth_txd),
         .eth_mdio_o   (eth_mdio_o),
         .eth_mdio_oe  (eth_mdio_oe),
         .eth_mdio_i   (eth_mdio_i),
         .eth_mdio     (eth_mdio),
+        .ulpi_clk        (ulpi_clk),
+        .usb_pll_rst     (usb_phy_rst || rst),
+        .ulpi_clk_buf    (ulpi_clk_buf),
+        .ulpi_pll_locked (ulpi_pll_locked),
+        .ulpi_data_o     (ulpi_data_o),
+        .ulpi_data_t     (ulpi_data_t),
+        .ulpi_data_i     (ulpi_data_i),
+        .ulpi_data       (ulpi_data),
         .enc_scl_oe   (enc_scl_oe),
         .enc_sda_oe   (enc_sda_oe),
         .enc_scl_i    (enc_scl_i),
@@ -152,6 +174,7 @@ module pano5250_g2_top #(
         .NUM_HEADS     (NUM_HEADS),
         .ENABLE_CRYPTO (ENABLE_CRYPTO),
         .USE_GMII_ETH  (1),
+        .USE_ULPI_USB  (1),
         .UART_DIV      (16'd434),
         .AUDIO_DIV     (16'd16)
     ) u_soc (
@@ -173,18 +196,27 @@ module pano5250_g2_top #(
         .audio_sda_o  (audio_sda_o),
         .audio_scl_i  (1'b1),
         .audio_sda_i  (1'b1),
-        .usb_host_en  (usb_host_en),
-        .usb_phy_rst  (usb_phy_rst),
-        .usb_irq_i    (1'b0),
-        .usb_tx_byte  (usb_tx_byte),
-        .usb_tx_valid (usb_tx_valid),
-        .usb_rx_byte  (8'd0),
-        .usb_rx_valid (1'b0),
+        .usb_host_en     (usb_host_en),
+        .usb_phy_rst     (usb_phy_rst),
+        .uhub_reset_n    (soc_uhub_reset_n),
+        .usb_irq_i       (1'b0),
+        .usb_tx_byte     (usb_tx_byte),
+        .usb_tx_valid    (usb_tx_valid),
+        .usb_rx_byte     (8'd0),
+        .usb_rx_valid    (1'b0),
+        .ulpi_clk        (ulpi_clk_buf),
+        .ulpi_pll_locked (ulpi_pll_locked),
+        .ulpi_dir        (ulpi_dir),
+        .ulpi_nxt        (ulpi_nxt),
+        .ulpi_stp        (ulpi_stp),
+        .ulpi_data_o     (ulpi_data_o),
+        .ulpi_data_i     (ulpi_data_i),
+        .ulpi_data_t     (ulpi_data_t),
         .eth_tx_clk   (eth_tx_clk),
         .eth_rx_clk   (eth_rx_clk),
         .eth_mii_mode (eth_mii_mode),
-        .eth_tx_en    (eth_txen),
-        .eth_txd      (eth_txd),
+        .eth_tx_en    (eth_txen_soc),
+        .eth_txd      (eth_txd_soc),
         .eth_rx_dv    (eth_rxdv),
         .eth_rxd      (eth_rxd),
         .eth_mdc      (eth_mdc),
@@ -220,7 +252,7 @@ module pano5250_g2_top #(
     assign eth_txer     = 1'b0;
 
     assign usb_reset    = usb_phy_rst;
-    assign uhub_reset_n = !rst;
+    assign uhub_reset_n = soc_uhub_reset_n && ulpi_pll_locked;
     assign audio_scl    = audio_scl_o;
     assign audio_sda    = audio_sda_o;
 

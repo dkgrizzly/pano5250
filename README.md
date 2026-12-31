@@ -4,7 +4,7 @@ Pano5250 is a clean-room terminal simulator for Pano Logic FPGA zero clients. It
 
 ## Project Status
 
-Milestones M0 through M10 are complete in simulation and host tests. Hardware bitstream bring-up needs a physical FPGA board and Xilinx ISE 14.7. The repository contains the RTL SoC, dual-head display engine, crypto cores, and monolithic RV32IM firmware.
+Milestones M0 through M10 are complete in simulation and host tests. Hardware bring-up on Pano Logic G2 Rev B passed for dual DVI, Gigabit Ethernet, TN5250, and USB HID. The repository contains the RTL SoC, dual-head display engine, ULPI USB host, crypto cores, and RV32IM firmware.
 
 ## Target Hardware
 

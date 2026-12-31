@@ -173,9 +173,33 @@ NET "usb_reset"    LOC = C9  | IOSTANDARD = LVCMOS33;
 NET "uhub_reset_n" LOC = W11 | IOSTANDARD = LVCMOS33;
 NET "uhub_clkin"   LOC = W12 | IOSTANDARD = LVCMOS33;
 
-# Enabled when ULPI USB host is wired:
-# NET "ulpi_clk" TNM_NET = "ulpi_clk";
-# TIMESPEC "TS_ulpi_clk" = PERIOD "ulpi_clk" 16.666 ns HIGH 50%;
+# ULPI 60 MHz clock domain and I/O timing (Phase H3)
+NET "ulpi_clk" TNM_NET = "ulpi_clk";
+TIMESPEC "TS_ulpi_clk" = PERIOD "ulpi_clk" 16.666 ns HIGH 50%;
+NET "u_clk_dvi.ulpi_60_raw" TNM_NET = "tnm_ulpi_60";
+
+NET "ulpi_data[0]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[1]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[2]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[3]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[4]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[5]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[6]" TNM = USB_ULPI_OUT;
+NET "ulpi_data[7]" TNM = USB_ULPI_OUT;
+NET "ulpi_stp"     TNM = USB_ULPI_OUT;
+TIMEGRP "USB_ULPI_OUT" OFFSET = OUT 11.666 ns AFTER "ulpi_clk" RISING;
+
+NET "ulpi_data[0]" TNM = USB_ULPI_IN;
+NET "ulpi_data[1]" TNM = USB_ULPI_IN;
+NET "ulpi_data[2]" TNM = USB_ULPI_IN;
+NET "ulpi_data[3]" TNM = USB_ULPI_IN;
+NET "ulpi_data[4]" TNM = USB_ULPI_IN;
+NET "ulpi_data[5]" TNM = USB_ULPI_IN;
+NET "ulpi_data[6]" TNM = USB_ULPI_IN;
+NET "ulpi_data[7]" TNM = USB_ULPI_IN;
+NET "ulpi_nxt"     TNM = USB_ULPI_IN;
+NET "ulpi_dir"     TNM = USB_ULPI_IN;
+TIMEGRP "USB_ULPI_IN" OFFSET = IN 11.666 ns VALID 13.666 ns BEFORE "ulpi_clk" RISING;
 
 # Audio codec (Wolfson WM8750)
 NET "audio_scl"    LOC = U17  | IOSTANDARD = LVCMOS33;
@@ -243,6 +267,10 @@ TIMESPEC "TS_cdc_sys_to_rxc" = FROM "tnm_sys_clk" TO "eth_rxc"     TIG;
 TIMESPEC "TS_cdc_rxc_to_sys" = FROM "eth_rxc"     TO "tnm_sys_clk" TIG;
 TIMESPEC "TS_cdc_sys_to_txc" = FROM "tnm_sys_clk" TO "eth_txc"     TIG;
 TIMESPEC "TS_cdc_txc_to_sys" = FROM "eth_txc"     TO "tnm_sys_clk" TIG;
-NET "u_clk_dvi.gmii_clk" TNM_NET = "tnm_gmii_clk";
+NET "u_clk_dvi.eth_tx_clk" TNM_NET = "tnm_gmii_clk";
 TIMESPEC "TS_cdc_sys_to_gmii" = FROM "tnm_sys_clk"  TO "tnm_gmii_clk" TIG;
 TIMESPEC "TS_cdc_gmii_to_sys" = FROM "tnm_gmii_clk" TO "tnm_sys_clk"  TIG;
+
+# Asynchronous CDC crossings between SoC clock and ULPI 60 MHz clock
+TIMESPEC "TS_cdc_sys_to_ulpi" = FROM "tnm_sys_clk" TO "tnm_ulpi_60" TIG;
+TIMESPEC "TS_cdc_ulpi_to_sys" = FROM "tnm_ulpi_60" TO "tnm_sys_clk" TIG;

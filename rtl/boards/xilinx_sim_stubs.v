@@ -90,7 +90,9 @@ module IOBUF (
     assign O  = IO;
 endmodule
 
-module BUFGMUX (
+module BUFGMUX #(
+    parameter CLK_SEL_TYPE = "SYNC"
+) (
     input  wire I0,
     input  wire I1,
     input  wire S,

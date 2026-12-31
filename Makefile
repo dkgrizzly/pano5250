@@ -34,6 +34,7 @@ SOC_RTL := \
 	rtl/crypto/pano5250_sha256.v \
 	rtl/crypto/pano5250_crypto_mmio.v \
 	rtl/periph/pano5250_usb_bridge.v \
+	rtl/periph/pano5250_ulpi_host.v \
 	rtl/soc/pano5250_soc.v
 
 TOP_RTL := \
@@ -50,6 +51,8 @@ H2_FW_SRCS := \
 	fw/boot/start.S \
 	fw/common/libc_mini.c \
 	fw/ebcdic/codepages.c \
+	fw/input/hid_keymap.c \
+	fw/input/usb_hid_host.c \
 	fw/net/net_stack.c \
 	fw/ds5250/ds5250.c \
 	fw/print/scs_print.c \
@@ -119,6 +122,13 @@ fw-g2-h2: dirs
 	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g2_h2.elf $(BUILD_DIR)/fw_g2_h2.bin
 	@ls -lh $(BUILD_DIR)/fw_g2_h2.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768
+
+test-h3-usb: dirs
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_h3_ulpi.vvp rtl/periph/pano5250_ulpi_host.v sim/tb_pano5250_h3_ulpi.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_h3_ulpi.vvp
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ebcdic/codepages.c fw/input/hid_keymap.c fw/input/usb_hid_host.c fw/ds5250/ds5250.c tests/test_h3_usb_hid.c -o $(BUILD_DIR)/test_h3_usb_hid
+	$(BUILD_DIR)/test_h3_usb_hid
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/input/usb_hid_host.c -o $(BUILD_DIR)/usb_hid_host.o
 
 test-h2-gmii: dirs
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_h2_gmii.vvp rtl/net/pano5250_mdio.v rtl/net/pano5250_eth_gmii.v sim/tb_pano5250_h2_gmii.v
@@ -225,7 +235,7 @@ ise-g2:
 	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
 	cd $(BUILD_DIR)/ise_g2 && \
 	ngdbuild -aul -p $(G2_PART) -uc ../../constraints/pano_g2.ucf pano5250_g2.edif pano5250_g2.ngd && \
-	map -p $(G2_PART) -timing -ol high -register_duplication on -w -o pano5250_g2_map.ncd pano5250_g2.ngd pano5250_g2.pcf && \
+	map -p $(G2_PART) -timing -ol high -pr b -register_duplication on -w -o pano5250_g2_map.ncd pano5250_g2.ngd pano5250_g2.pcf && \
 	par -ol high -w pano5250_g2_map.ncd pano5250_g2.ncd pano5250_g2.pcf && \
 	trce -v 3 -s 2 -n 5 -fastpaths pano5250_g2.ncd pano5250_g2.pcf -o pano5250_g2.twr && \
 	bitgen -w -g Binary:Yes -g StartupClk:JtagClk -g Compress pano5250_g2.ncd pano5250_g2_jtag.bit pano5250_g2.pcf

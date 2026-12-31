@@ -498,8 +498,19 @@ module pano5250_eth_gmii #(
     wire rx_mii  = rx_mii_sync[1];
     wire rx_lb   = rx_lb_sync[1];
 
-    wire       eff_rx_dv = rx_lb ? tx_en : rx_dv;
-    wire [7:0] eff_rxd   = rx_lb ? txd   : rxd;
+    (* IOB = "TRUE" *) reg       rx_dv_in;
+    (* IOB = "TRUE" *) reg [7:0] rxd_in;
+    reg       rx_dv_q;
+    reg [7:0] rxd_q;
+    always @(posedge eth_rx_clk) begin
+        rx_dv_in <= rx_dv;
+        rxd_in   <= rxd;
+        rx_dv_q  <= rx_dv_in;
+        rxd_q    <= rxd_in;
+    end
+
+    wire       eff_rx_dv = rx_lb ? tx_en : rx_dv_q;
+    wire [7:0] eff_rxd   = rx_lb ? txd   : rxd_q;
 
     wire [7:0]  rx_byte_in = rx_mii ? {eff_rxd[3:0], rx_nib_lo} : eff_rxd;
     wire        rx_byte_we = rx_in_frame && rx_sfd_seen && eff_rx_dv && (!rx_mii || rx_nib_hi)

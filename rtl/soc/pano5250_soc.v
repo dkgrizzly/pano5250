@@ -17,6 +17,7 @@ module pano5250_soc #(
     parameter        NUM_HEADS     = 2,
     parameter        ENABLE_CRYPTO = 1,
     parameter        USE_GMII_ETH  = 0,
+    parameter        USE_ULPI_USB  = 0,
     parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
@@ -47,14 +48,23 @@ module pano5250_soc #(
     input  wire        audio_scl_i,
     input  wire        audio_sda_i,
 
-    // USB bridge sideband (M3)
+    // USB bridge sideband (M3) & ULPI 1.1 PHY interface (H3)
     output wire        usb_host_en,
     output wire        usb_phy_rst,
+    output wire        uhub_reset_n,
     input  wire        usb_irq_i,
     output wire [7:0]  usb_tx_byte,
     output wire        usb_tx_valid,
     input  wire [7:0]  usb_rx_byte,
     input  wire        usb_rx_valid,
+    input  wire        ulpi_clk,
+    input  wire        ulpi_pll_locked,
+    input  wire        ulpi_dir,
+    input  wire        ulpi_nxt,
+    output wire        ulpi_stp,
+    output wire [7:0]  ulpi_data_o,
+    input  wire [7:0]  ulpi_data_i,
+    output wire        ulpi_data_t,
 
     // Ethernet MAC PHY byte stream (M4 / H2)
     input  wire        eth_tx_clk,
@@ -277,22 +287,55 @@ module pano5250_soc #(
         end
     endgenerate
 
-    pano5250_usb_bridge u_usb (
-        .clk          (clk),
-        .rst          (rst),
-        .sel          (sel_usb),
-        .addr         (mem_addr[3:0]),
-        .we           (bus_we),
-        .wdata        (mem_wdata),
-        .rdata        (usb_rdata),
-        .usb_host_en  (usb_host_en),
-        .usb_phy_rst  (usb_phy_rst),
-        .usb_irq_i    (usb_irq_i),
-        .usb_tx_byte  (usb_tx_byte),
-        .usb_tx_valid (usb_tx_valid),
-        .usb_rx_byte  (usb_rx_byte),
-        .usb_rx_valid (usb_rx_valid)
-    );
+    generate
+        if (USE_ULPI_USB == 1) begin : gen_usb_ulpi
+            pano5250_ulpi_host u_ulpi (
+                .clk             (clk),
+                .rst             (rst),
+                .sel             (sel_usb),
+                .addr            (mem_addr[5:0]),
+                .we              (bus_we),
+                .wdata           (mem_wdata),
+                .rdata           (usb_rdata),
+                .usb_phy_rst     (usb_phy_rst),
+                .uhub_reset_n    (uhub_reset_n),
+                .ulpi_pll_locked (ulpi_pll_locked),
+                .ulpi_clk        (ulpi_clk),
+                .ulpi_dir        (ulpi_dir),
+                .ulpi_nxt        (ulpi_nxt),
+                .ulpi_stp        (ulpi_stp),
+                .ulpi_data_o     (ulpi_data_o),
+                .ulpi_data_i     (ulpi_data_i),
+                .ulpi_data_t     (ulpi_data_t)
+            );
+            assign usb_host_en  = uhub_reset_n;
+            assign usb_tx_byte  = 8'd0;
+            assign usb_tx_valid = 1'b0;
+            wire _unused_usb_b  = usb_irq_i | |usb_rx_byte | usb_rx_valid;
+        end else begin : gen_usb_bridge
+            pano5250_usb_bridge u_usb (
+                .clk          (clk),
+                .rst          (rst),
+                .sel          (sel_usb),
+                .addr         (mem_addr[3:0]),
+                .we           (bus_we),
+                .wdata        (mem_wdata),
+                .rdata        (usb_rdata),
+                .usb_host_en  (usb_host_en),
+                .usb_phy_rst  (usb_phy_rst),
+                .usb_irq_i    (usb_irq_i),
+                .usb_tx_byte  (usb_tx_byte),
+                .usb_tx_valid (usb_tx_valid),
+                .usb_rx_byte  (usb_rx_byte),
+                .usb_rx_valid (usb_rx_valid)
+            );
+            assign uhub_reset_n = !rst;
+            assign ulpi_stp     = 1'b0;
+            assign ulpi_data_o  = 8'd0;
+            assign ulpi_data_t  = 1'b1;
+            wire _unused_ulpi_i = ulpi_clk | ulpi_pll_locked | ulpi_dir | ulpi_nxt | |ulpi_data_i;
+        end
+    endgenerate
 
     // ------------------------------------------------------------------
     // 4. Display Head 0 CSRs and Engine

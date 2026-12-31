@@ -95,9 +95,17 @@ def fix_ramb16_parity(edif: str) -> tuple[str, int]:
 
 
 def fix_top_port_nets(edif: str) -> tuple[str, int]:
-    """Ensure renamed nets directly attached to top-level scalar ports keep the port name."""
+    """Ensure renamed nets directly attached to top-level scalar or vector ports keep the port name."""
+    array_port_re = re.compile(
+        r'\(port\s+\(array\s+\(rename\s+([^\s()]+)\s+"[^\"]*?<(\d+):(\d+)>"\)\s+(\d+)\)\s+\(direction\s+(?:INPUT|OUTPUT|INOUT)\)\)'
+    )
+    array_ports: dict[str, tuple[int, int]] = {}
+    for am in array_port_re.finditer(edif):
+        array_ports[am.group(1)] = (int(am.group(2)), int(am.group(3)))
+
     net_re = re.compile(r"\(net\s+\(rename\s+([^\s()]+)\s+\"([^\"]*)\"\)\s+\(joined\b")
     scalar_port_re = re.compile(r"\(portRef\s+([^\s()]+)\)(?!\s*\(instanceRef)")
+    member_port_re = re.compile(r"\(portRef\s+\(member\s+([^\s()]+)\s+(\d+)\)\)(?!\s*\(instanceRef)")
     out = []
     pos = 0
     changes = 0
@@ -106,13 +114,23 @@ def fix_top_port_nets(edif: str) -> tuple[str, int]:
         end = match_paren(edif, start)
         block = edif[start : end + 1]
         net_id, net_name = m.group(1), m.group(2)
-        pm = scalar_port_re.search(block)
-        if pm and pm.group(1) != net_name and net_name.startswith("u_"):
-            port_name = pm.group(1)
-            new_hdr = f'(net (rename {net_id} "{port_name}") (joined'
-            old_hdr = f'(net (rename {net_id} "{net_name}") (joined'
-            block = block.replace(old_hdr, new_hdr, 1)
-            changes += 1
+        if net_name.startswith("u_"):
+            pm = scalar_port_re.search(block)
+            mm = member_port_re.search(block)
+            target_name = None
+            if pm and pm.group(1) != net_name:
+                target_name = pm.group(1)
+            elif mm and mm.group(1) in array_ports:
+                pname = mm.group(1)
+                idx = int(mm.group(2))
+                hi, lo = array_ports[pname]
+                bit = (hi - idx) if hi >= lo else (lo + idx)
+                target_name = f"{pname}<{bit}>"
+            if target_name and target_name != net_name:
+                new_hdr = f'(net (rename {net_id} "{target_name}") (joined'
+                old_hdr = f'(net (rename {net_id} "{net_name}") (joined'
+                block = block.replace(old_hdr, new_hdr, 1)
+                changes += 1
         out.append(edif[pos:start])
         out.append(block)
         pos = end + 1

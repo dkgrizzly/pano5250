@@ -66,6 +66,8 @@ module pano5250_g1_top #(
     wire        audio_scl_o, audio_sda_o;
 
     wire eth_mii_mode_nc, eth_mdc_nc, eth_mdio_o_nc, eth_mdio_oe_nc;
+    wire uhub_reset_n_nc, ulpi_stp_nc, ulpi_data_t_nc;
+    wire [7:0] ulpi_data_o_nc;
 
     pano5250_soc #(
         .BOOT_HEX      (BOOT_HEX),
@@ -95,13 +97,22 @@ module pano5250_g1_top #(
         .audio_sda_o  (audio_sda_o),
         .audio_scl_i  (1'b1),
         .audio_sda_i  (1'b1),
-        .usb_host_en  (usb_host_en),
-        .usb_phy_rst  (usb_phy_rst),
-        .usb_irq_i    (1'b0),
-        .usb_tx_byte  (usb_tx_byte),
-        .usb_tx_valid (usb_tx_valid),
-        .usb_rx_byte  (8'd0),
-        .usb_rx_valid (1'b0),
+        .usb_host_en     (usb_host_en),
+        .usb_phy_rst     (usb_phy_rst),
+        .uhub_reset_n    (uhub_reset_n_nc),
+        .usb_irq_i       (1'b0),
+        .usb_tx_byte     (usb_tx_byte),
+        .usb_tx_valid    (usb_tx_valid),
+        .usb_rx_byte     (8'd0),
+        .usb_rx_valid    (1'b0),
+        .ulpi_clk        (1'b0),
+        .ulpi_pll_locked (1'b0),
+        .ulpi_dir        (1'b0),
+        .ulpi_nxt        (1'b0),
+        .ulpi_stp        (ulpi_stp_nc),
+        .ulpi_data_o     (ulpi_data_o_nc),
+        .ulpi_data_i     (8'd0),
+        .ulpi_data_t     (ulpi_data_t_nc),
         .eth_tx_clk   (1'b0),
         .eth_rx_clk   (1'b0),
         .eth_mii_mode (eth_mii_mode_nc),
@@ -131,6 +142,7 @@ module pano5250_g1_top #(
 
     wire _unused_ok = |gpio_out[31:3] | |cpu_pc | |eth_txd8[7:4]
                     | eth_mii_mode_nc | eth_mdc_nc | eth_mdio_o_nc | eth_mdio_oe_nc
+                    | uhub_reset_n_nc | ulpi_stp_nc | ulpi_data_t_nc | |ulpi_data_o_nc
                     | |d1_r | |d1_g | |d1_b | d1_hs | d1_vs | d1_de
                     | usb_host_en | usb_phy_rst | usb_tx_valid | |usb_tx_byte;
 

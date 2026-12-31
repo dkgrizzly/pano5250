@@ -62,6 +62,8 @@ module pano5250_rv32im #(
     wire arith_sh   = funct7[5];
     wire [4:0] shamt = op_b[4:0];
 
+    wire signed [31:0] sra_res = $signed(rv1) >>> shamt;
+
     reg [31:0] alu_res;
     always @(*) begin
         case (funct3)
@@ -70,7 +72,7 @@ module pano5250_rv32im #(
             3'b010: alu_res = ($signed(rv1) < $signed(op_b)) ? 32'd1 : 32'd0;
             3'b011: alu_res = (rv1 < op_b) ? 32'd1 : 32'd0;
             3'b100: alu_res = rv1 ^ op_b;
-            3'b101: alu_res = arith_sh ? ($signed(rv1) >>> shamt) : (rv1 >> shamt);
+            3'b101: alu_res = arith_sh ? $unsigned(sra_res) : (rv1 >> shamt);
             3'b110: alu_res = rv1 | op_b;
             3'b111: alu_res = rv1 & op_b;
             default: alu_res = 32'd0;

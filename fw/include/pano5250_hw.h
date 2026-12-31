@@ -84,11 +84,33 @@
 #define SHA_HASH(i)         PANO5250_REG32(CRYPTO_BASE + 0x80u + ((uint32_t)(i) * 4u))
 #define SHA_CTRL            PANO5250_REG32(CRYPTO_BASE + 0xA0u)
 
-/* USB Bridge (M3) */
+/* USB Host (M3 bridge / H3 SMSC USB3300 ULPI 1.1 Host) */
 #define USB_BASE            0x20006000u
 #define USB_CTRL            PANO5250_REG32(USB_BASE + 0x00u)
 #define USB_STATUS          PANO5250_REG32(USB_BASE + 0x04u)
-#define USB_TX_DATA         PANO5250_REG32(USB_BASE + 0x08u)
-#define USB_RX_DATA         PANO5250_REG32(USB_BASE + 0x0Cu)
+#define USB_REG_CMD         PANO5250_REG32(USB_BASE + 0x08u)
+#define USB_TX_DATA_BRIDGE  PANO5250_REG32(USB_BASE + 0x08u)
+#define USB_XFER_CMD        PANO5250_REG32(USB_BASE + 0x0Cu)
+#define USB_RX_DATA_BRIDGE  PANO5250_REG32(USB_BASE + 0x0Cu)
+#define USB_TX_DATA         PANO5250_REG32(USB_BASE + 0x10u)
+#define USB_RX_DATA         PANO5250_REG32(USB_BASE + 0x14u)
+#define USB_RX_LEN          PANO5250_REG32(USB_BASE + 0x18u)
+#define USB_DBG             PANO5250_REG32(USB_BASE + 0x1Cu)
+#define USB_IPG             PANO5250_REG32(USB_BASE + 0x20u)
+#define USB_TRACE           PANO5250_REG32(USB_BASE + 0x24u)
+#define USB_DIAG2           PANO5250_REG32(USB_BASE + 0x28u)
+#define USB_UCLK            PANO5250_REG32(USB_BASE + 0x2Cu)
+
+#define USB_CTRL_PHY_RST    (1u << 0)
+#define USB_CTRL_HUB_RST_N  (1u << 1)
+#define USB_CTRL_SOF_EN     (1u << 2)
+#define USB_CTRL_TX_CLEAR   (1u << 3)
+
+#define USB_ST_XFER_BUSY    (1u << 0)
+#define USB_ST_REG_BUSY     (1u << 1)
+#define USB_ST_RES_SHIFT    2u
+#define USB_ST_RES_MASK     (3u << 2)
+#define USB_ST_CRC_ERR      (1u << 4)
+#define USB_ST_PLL_LOCKED   (1u << 5)
 
 #endif /* PANO5250_HW_H */
