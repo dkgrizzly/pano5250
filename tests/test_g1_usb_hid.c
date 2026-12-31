@@ -41,6 +41,18 @@ static void test_boot_keyboard(void)
 
     n = hid_decode_report(&st, rep_up, 8u, ev, 8u);
     check(n == 2u && !ev[0].down && !ev[1].down, "boot kbd release");
+
+    /* Right-Ctrl (mod bit 4 = 0x10 -> usage 0xE4) maps to PC122 Reset */
+    {
+        uint8_t rep_rctrl[8] = {0x10u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+        n = hid_decode_report(&st, rep_rctrl, 8u, ev, 8u);
+        check(n == 1u && ev[0].type == HID_EVT_KEY && ev[0].is_mod && ev[0].down && ev[0].usage == 0xE4u,
+              "boot kbd rctrl down");
+        kev = pano5250_hid_translate(0u, ev[0].mods, ev[0].usage);
+        check(kev.kind == KEY_ACT_RESET, "rctrl 104-key -> reset");
+        kev = pano5250_hid_translate(1u, ev[0].mods, ev[0].usage);
+        check(kev.kind == KEY_ACT_RESET, "rctrl 122-key -> reset");
+    }
 }
 
 static void test_boot_mouse(void)

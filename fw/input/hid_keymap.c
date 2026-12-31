@@ -112,6 +112,7 @@ pano5250_key_event_t pano5250_hid_translate(uint8_t is_122key, uint8_t mods, uin
         case 0x48u: ev.kind = KEY_ACT_AID; ev.value = AID_CLEAR;     return ev;
         case 0x75u: ev.kind = KEY_ACT_AID; ev.value = AID_HELP;      return ev; /* 122-key Help */
         case 0x78u: ev.kind = KEY_ACT_RESET;                         return ev; /* 122-key Reset */
+        case 0xE4u: ev.kind = KEY_ACT_RESET;                         return ev; /* Right-Ctrl = Reset */
         case 0x77u: ev.kind = KEY_ACT_FIELD_EXIT;                    return ev; /* 122-key FieldExit */
         default: break;
     }

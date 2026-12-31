@@ -134,6 +134,43 @@ int main(void)
         check("BACKTAB returns to field 1", ds->cur_row == 15u && ds->cur_col == 18u);
     }
 
+    /* 9. Lengthless QCONSOLE SF (password nulls + space-filled field) */
+    {
+        uint8_t qc[] = {
+            0x04, 0x40,                               /* Clear Unit 24x80 */
+            0x04, 0x11, 0x20, 0x02,                   /* WTD: unlock kbd */
+            0x11, 0x07, 0x16,                         /* SBA (7,22) */
+            0x1D, 0x40, 0x00, 0x27,                   /* lengthless ND field */
+            0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,             /* 10 null bytes */
+            0x20,                                     /* terminating attr */
+            0x11, 0x04, 0x08,                         /* SBA (4,8) */
+            0x1D, 0x40, 0x00, 0x24,                   /* lengthless UL field */
+            0x40, 0x40, 0x40, 0x40, 0x40, 0x40,
+            0x40, 0x40, 0x40, 0x40, 0x40, 0x40,       /* 12 space bytes */
+            0x11, 0x04, 0x49,                         /* terminating SBA */
+            0x13, 0x07, 0x17                          /* IC (7,23) */
+        };
+        const char *pw = "SECOFR";
+        const uint8_t exp[6] = {0xE2, 0xC5, 0xC3, 0xD6, 0xC6, 0xD9};
+        pano5250_key_event_t k;
+        int i;
+        ds5250_process(ds, qc, (uint16_t)sizeof(qc));
+        check("qc field count", ds->field_count == 2u);
+        check("qc pw len 10", ds->fields[0].length == 10u);
+        check("qc ul len 12", ds->fields[1].length == 12u);
+        k.kind = KEY_ACT_CHAR;
+        for (i = 0; i < 6; i++) {
+            k.value = (uint8_t)pw[i];
+            ds5250_handle_key(ds, k, reply, sizeof(reply));
+        }
+        k.kind = KEY_ACT_AID; k.value = AID_ENTER;
+        rlen = ds5250_handle_key(ds, k, reply, sizeof(reply));
+        check("qc pw reply len", rlen == 3 + 3 + 10);
+        check("qc pw SECOFR cp037", memcmp(reply + 6, exp, 6) == 0);
+        check("qc pw null padded", reply[12] == 0x00u && reply[15] == 0x00u);
+    }
+
     printf("Pano5250 M5 5250/ENPTUI/Sessions test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

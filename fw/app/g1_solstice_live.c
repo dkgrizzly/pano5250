@@ -62,6 +62,7 @@ static uint32_t        g_frames_tx      = 0u;
 static uint32_t        g_crc_errs       = 0u;
 static uint8_t         g_prev_crc_stick = 0u;
 static uint8_t         g_last_key       = 0u;
+static uint8_t         g_caps_lock      = 0u;
 static uint8_t         g_esc_state      = 0u; /* 0=idle, 1=ESC, 2=CSI, 3=SS3 */
 static uint8_t         g_csi_arg        = 0u;
 static uint32_t        g_ms_now         = 0u;
@@ -527,7 +528,7 @@ static void dispatch_key_event(pano5250_key_event_t ev)
         }
         return;
     }
-    mdt_len = ds5250_handle_key(&g_ds, ev, g_rx_frame, 256u);
+    mdt_len = ds5250_handle_key(&g_ds, ev, g_rx_frame, 450u);
     if (g_tn.records_rx > 0u) {
         flush_5250_screen();
     }
@@ -606,8 +607,17 @@ static void on_usb_hid_event(void *ctx, uint8_t slot, const hid_decoded_evt_t *e
 {
     (void)ctx;
     (void)slot;
-    if (ev->type == HID_EVT_KEY && ev->down && !ev->is_mod) {
-        pano5250_key_event_t kev = pano5250_hid_translate(g_ui.kbd_122, ev->mods, ev->usage);
+    if (ev->type == HID_EVT_KEY && ev->down && (!ev->is_mod || ev->usage == 0xE4u)) {
+        uint8_t mods = ev->mods;
+        pano5250_key_event_t kev;
+        if (ev->usage == 0x39u) {
+            g_caps_lock ^= 1u;
+            return;
+        }
+        if (g_caps_lock && ev->usage >= 0x04u && ev->usage <= 0x1Du) {
+            mods ^= HID_MOD_LSHIFT;
+        }
+        kev = pano5250_hid_translate(g_ui.kbd_122, mods, ev->usage);
         g_last_key = ev->usage;
         if (kev.kind != KEY_ACT_NONE) {
             dispatch_key_event(kev);

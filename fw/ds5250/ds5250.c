@@ -165,6 +165,16 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
     uint8_t cur_attr = R_COLOR_GREEN;
     uint16_t total = (uint16_t)(ds->rows * ds->cols);
     uint16_t p = (uint16_t)(ds->cur_row * ds->cols + ds->cur_col);
+    ds5250_field_t *open_field = NULL;
+
+#define CLOSE_OPEN_FIELD() \
+    do { \
+        if (open_field) { \
+            open_field->length = (p > open_field->start_pos) \
+                                 ? (uint16_t)(p - open_field->start_pos) : 0u; \
+            open_field = NULL; \
+        } \
+    } while (0)
 
     if (pos + 2u <= len) {
         uint8_t cc1 = buf[pos++];
@@ -178,16 +188,19 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
     while (pos < len) {
         uint8_t b = buf[pos++];
         if (b == 0x04u) {
+            CLOSE_OPEN_FIELD();
             return (uint16_t)(pos - 1u); /* chained 5250 ESC command */
         } else if (b == ORD_SBA && pos + 2u <= len) {
             uint8_t r = buf[pos++];
             uint8_t c = buf[pos++];
+            CLOSE_OPEN_FIELD();
             if (r >= 1u && r <= ds->rows && c >= 1u && c <= ds->cols) {
                 p = (uint16_t)((r - 1u) * ds->cols + (c - 1u));
             }
         } else if (b == ORD_IC && pos + 2u <= len) {
             uint8_t r = buf[pos++];
             uint8_t c = buf[pos++];
+            CLOSE_OPEN_FIELD();
             if (r >= 1u && r <= ds->rows && c >= 1u && c <= ds->cols) {
                 ds->ic_row           = (uint8_t)(r - 1u);
                 ds->ic_col           = (uint8_t)(c - 1u);
@@ -198,6 +211,7 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
         } else if (b == ORD_MC && pos + 2u <= len) {
             uint8_t r = buf[pos++];
             uint8_t c = buf[pos++];
+            CLOSE_OPEN_FIELD();
             if (r >= 1u && r <= ds->rows && c >= 1u && c <= ds->cols) {
                 ds->cur_row          = (uint8_t)(r - 1u);
                 ds->cur_col          = (uint8_t)(c - 1u);
@@ -208,6 +222,7 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
             uint8_t tc = buf[pos++];
             uint8_t ch = buf[pos++];
             uint16_t end_p = (uint16_t)((tr >= 1u ? tr - 1u : 0u) * ds->cols + (tc >= 1u ? tc - 1u : 0u));
+            CLOSE_OPEN_FIELD();
             if (end_p >= total) end_p = (uint16_t)(total - 1u);
             while (p <= end_p && p < total) {
                 ds->ebcdic[p] = ch;
@@ -218,34 +233,44 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
             uint8_t tr = buf[pos++];
             uint8_t tc = buf[pos++];
             uint16_t end_p = (uint16_t)((tr >= 1u ? tr - 1u : 0u) * ds->cols + (tc >= 1u ? tc - 1u : 0u));
+            CLOSE_OPEN_FIELD();
             if (end_p >= total) end_p = (uint16_t)(total - 1u);
             while (p <= end_p && p < total) {
                 ds->ebcdic[p] = 0x40u;
                 ds->attr[p]   = R_COLOR_GREEN;
                 p++;
             }
-        } else if (b == ORD_SF && pos + 3u <= len) {
+        } else if (b == ORD_SF && pos + 1u <= len) {
             uint16_t ffw = 0u;
             uint16_t fcw = 0u;
             uint8_t sa = buf[pos];
-            uint16_t flen;
-            if (sa >= 0x40u && sa <= 0x7Fu && pos + 4u <= len) {
+            uint16_t flen = 0u;
+            CLOSE_OPEN_FIELD();
+            if (sa >= 0x40u && sa <= 0x7Fu && pos + 3u <= len) {
                 ffw = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
                 pos += 2u;
                 while (pos + 2u <= len && (buf[pos] & 0x80u) != 0u) {
                     fcw = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
                     pos += 2u;
                 }
+            } else if (sa == 0x00u && pos + 3u <= len && buf[pos + 1u] == 0x00u &&
+                       buf[pos + 2u] >= 0x20u && buf[pos + 2u] <= 0x3Fu) {
+                pos += 2u;
             }
-            if (pos + 3u > len) break;
-            sa   = buf[pos++];
-            flen = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
-            pos += 2u;
+            if (pos >= len) break;
+            sa = buf[pos++];
             cur_attr = decode_5250_attr(sa);
             if (p < total) {
                 ds->ebcdic[p] = 0x40u;
                 ds->attr[p]   = R_COLOR_GREEN;
                 p++;
+            }
+            if (pos + 2u <= len && buf[pos] <= 0x0Fu) {
+                uint16_t cand = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
+                if (cand >= 1u && cand <= total) {
+                    pos += 2u;
+                    flen = cand;
+                }
             }
             if (ds->field_count < DS5250_MAX_FIELDS) {
                 ds5250_field_t *f = &ds->fields[ds->field_count++];
@@ -256,9 +281,12 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
                 f->mdt       = (uint8_t)((ffw & 0x0800u) != 0u);
                 f->bypass    = (uint8_t)((ffw == 0u) || ((ffw & 0x2000u) != 0u));
                 f->non_disp  = (uint8_t)((cur_attr & R_ND) != 0u);
+                if (flen == 0u) {
+                    open_field = f;
+                }
             }
-            /* Paint field attribute across its span */
-            {
+            /* Paint field attribute across its span when explicit length was given */
+            if (flen > 0u) {
                 uint16_t k;
                 for (k = 0; k < flen && (uint16_t)(p + k) < total; k++) {
                     ds->attr[p + k] = cur_attr;
@@ -269,6 +297,7 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
              * [len_hi][len_lo][type=0x01 window / 0x02 button]... */
             uint16_t sf_len = (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1]);
             uint16_t sf_end = (uint16_t)(pos + sf_len);
+            CLOSE_OPEN_FIELD();
             if (sf_len >= 6u && sf_end <= len) {
                 uint8_t sf_type = buf[pos + 2u];
                 if (sf_type == 0x01u) {
@@ -296,6 +325,7 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
         } else if (b == ORD_WEA && pos + 2u <= len) {
             pos += 2u;
         } else if (b >= 0x20u && b <= 0x3Fu) {
+            CLOSE_OPEN_FIELD();
             cur_attr = decode_5250_attr(b);
             if (p < total) {
                 ds->attr[p] = cur_attr;
@@ -309,6 +339,8 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
             }
         }
     }
+    CLOSE_OPEN_FIELD();
+#undef CLOSE_OPEN_FIELD
     return len;
 }
 
@@ -496,7 +528,11 @@ int ds5250_handle_key(ds5250_t *ds, pano5250_key_event_t ev,
         case KEY_ACT_CHAR: {
             ds5250_field_t *f = find_field_at(ds, pos);
             if (f) {
-                ds->ebcdic[pos] = pano5250_glyph_to_ebcdic(ds->codepage, ev.value);
+                uint8_t ch = ev.value;
+                if ((f->ffw & 0x0020u) != 0u && ch >= 'a' && ch <= 'z') {
+                    ch = (uint8_t)(ch - 32u);
+                }
+                ds->ebcdic[pos] = pano5250_glyph_to_ebcdic(ds->codepage, ch);
                 f->mdt = 1u;
                 if (pos + 1u < (uint16_t)(f->start_pos + f->length)) {
                     pos++;
@@ -513,9 +549,22 @@ int ds5250_handle_key(ds5250_t *ds, pano5250_key_event_t ev,
             if (f) {
                 uint16_t end_p = (uint16_t)(f->start_pos + f->length);
                 uint16_t k;
-                for (k = pos; k < end_p; k++) ds->ebcdic[k] = 0x40u;
+                for (k = pos; k < end_p; k++) ds->ebcdic[k] = 0x00u;
                 f->mdt = 1u;
                 move_field_next(ds, f->start_pos);
+            }
+            return 0;
+        }
+        case KEY_ACT_DELETE: {
+            ds5250_field_t *f = find_field_at(ds, pos);
+            if (f) {
+                uint16_t end_p = (uint16_t)(f->start_pos + f->length);
+                uint16_t k;
+                for (k = pos; k + 1u < end_p; k++) {
+                    ds->ebcdic[k] = ds->ebcdic[k + 1u];
+                }
+                if (end_p > f->start_pos) ds->ebcdic[end_p - 1u] = 0x00u;
+                f->mdt = 1u;
             }
             return 0;
         }
