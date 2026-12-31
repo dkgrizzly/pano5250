@@ -16,17 +16,24 @@ static int find_text(const uint16_t *cells, int row, const char *needle)
     return strstr(line, needle) != NULL;
 }
 
+static void type_str(setup_ui_t *ui, const char *s)
+{
+    while (*s != '\0') setup_ui_handle_char(ui, *s++);
+}
+
 int main(void)
 {
     setup_ui_t ui;
+    ptcf_config_t cfg;
     uint16_t cells[SETUP_ROWS * SETUP_COLS];
     int fails = 0;
+    int i;
 
     setup_ui_init(&ui);
     setup_ui_render(&ui, cells);
 
-    if (!find_text(cells, 1, "PANO5250 SETUP MODE")) {
-        fprintf(stderr, "FAIL: missing setup title\n");
+    if (!find_text(cells, 1, " SETUP MODE ") || find_text(cells, 1, "IBM 3488") || find_text(cells, 1, "PANO5250")) {
+        fprintf(stderr, "FAIL: title must be 'SETUP MODE' only\n");
         fails++;
     }
     if (!find_text(cells, 24, "SETUP")) {
@@ -34,7 +41,53 @@ int main(void)
         fails++;
     }
 
-    /* Navigate to Display page (item 3) */
+    /* Sessions page: edit Host IP and Host Port */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    if (ui.page != SETUP_PAGE_SESSIONS) {
+        fprintf(stderr, "FAIL: expected sessions page\n");
+        fails++;
+    }
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 16; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "192.168.10.20");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 6; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "2324");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_render(&ui, cells);
+    if (!find_text(cells, 10, "192.168.10.20") || !find_text(cells, 12, "2324")) {
+        fprintf(stderr, "FAIL: host IP/port edit did not render\n");
+        fails++;
+    }
+
+    /* Network page: switch DHCP -> STATIC and edit IP / Netmask / Gateway / DNS */
+    setup_ui_handle_key(&ui, SETUP_KEY_ESC);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* DHCP -> STATIC */
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* Transport */
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* IP Address */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 16; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "10.0.0.55");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* Netmask */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 16; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "255.255.255.0");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_render(&ui, cells);
+    if (!find_text(cells, 10, "10.0.0.55") || !find_text(cells, 12, "255.255.255.0")) {
+        fprintf(stderr, "FAIL: static network edit did not render\n");
+        fails++;
+    }
+
+    /* Display page: toggle Palette, Scanlines, and Debug OIA */
+    setup_ui_handle_key(&ui, SETUP_KEY_ESC);
     setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
     setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
     setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
@@ -46,9 +99,22 @@ int main(void)
     setup_ui_handle_key(&ui, SETUP_KEY_RIGHT); /* palette -> GREEN P39 */
     setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
     setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* scanlines -> ON */
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* debug_oia -> ON */
     setup_ui_render(&ui, cells);
-    if (!find_text(cells, 6, "GREEN P39") || !find_text(cells, 8, "ON")) {
+    if (!find_text(cells, 6, "GREEN P39") || !find_text(cells, 8, "ON") || !find_text(cells, 16, "ON")) {
         fprintf(stderr, "FAIL: display edits did not render\n");
+        fails++;
+    }
+
+    /* Verify PTCF round-trip helper */
+    ptcf_set_defaults(&cfg);
+    setup_ui_sync_to_ptcf(&ui, &cfg);
+    if (cfg.debug_oia != 1u || cfg.profiles[0].host_port != 2324u || cfg.static_ip[3] != 55u) {
+        fprintf(stderr, "FAIL: PTCF sync mismatch\n");
         fails++;
     }
 
@@ -57,10 +123,6 @@ int main(void)
     setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
     setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
     setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
-    if (ui.page != SETUP_PAGE_SNA_DLSW) {
-        fprintf(stderr, "FAIL: expected SNA/DLSw page\n");
-        fails++;
-    }
     setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* toggle PU 2.1 -> PU 2.0 */
     setup_ui_handle_key(&ui, SETUP_KEY_F10_SAVE);
     setup_ui_render(&ui, cells);

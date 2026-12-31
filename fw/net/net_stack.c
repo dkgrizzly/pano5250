@@ -55,7 +55,7 @@ void net_init(net_stack_t *ns, const uint8_t mac[6], const uint8_t ip[4],
 int net_tx_raw_l2(net_stack_t *ns, const uint8_t dst_mac[6],
                   const uint8_t *payload, uint16_t pay_len)
 {
-    uint8_t frame[1514];
+    uint8_t *frame = ns->tx_frame;
     if (!ns->tx_fn || pay_len > 1500u) return -1;
     memcpy(frame, dst_mac, 6);
     memcpy(frame + 6, ns->local_mac, 6);
@@ -64,12 +64,11 @@ int net_tx_raw_l2(net_stack_t *ns, const uint8_t dst_mac[6],
     return ns->tx_fn(ns->tx_ctx, frame, (uint16_t)(14u + pay_len));
 }
 
-static int tx_ipv4(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],
-                   uint8_t proto, const uint8_t *pay, uint16_t pay_len)
+static int tx_ipv4_hdr(net_stack_t *ns, uint8_t frame[1514], const uint8_t dst_ip[4],
+                       const uint8_t dst_mac[6], uint8_t proto, uint16_t pay_len)
 {
-    uint8_t frame[1514];
     uint16_t tot_len = (uint16_t)(20u + pay_len);
-    if (!ns->tx_fn || (uint32_t)14u + tot_len > sizeof(frame)) return -1;
+    if (!ns->tx_fn || (uint32_t)14u + tot_len > 1514u) return -1;
     memcpy(frame, dst_mac, 6);
     memcpy(frame + 6, ns->local_mac, 6);
     wr16be(frame + 12, 0x0800u);
@@ -84,23 +83,32 @@ static int tx_ipv4(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_m
     memcpy(frame + 26, ns->local_ip, 4);
     memcpy(frame + 30, dst_ip, 4);
     wr16be(frame + 24, ip_checksum(frame + 14, 20u));
-    memcpy(frame + 34, pay, pay_len);
     return ns->tx_fn(ns->tx_ctx, frame, (uint16_t)(14u + tot_len));
+}
+
+static int tx_ipv4(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],
+                   uint8_t proto, const uint8_t *pay, uint16_t pay_len)
+{
+    uint8_t *frame = ns->tx_frame;
+    if ((uint32_t)34u + pay_len > sizeof(ns->tx_frame)) return -1;
+    memcpy(frame + 34, pay, pay_len);
+    return tx_ipv4_hdr(ns, frame, dst_ip, dst_mac, proto, pay_len);
 }
 
 int net_tx_udp(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],
                uint16_t src_port, uint16_t dst_port,
                const uint8_t *data, uint16_t len)
 {
-    uint8_t udp[1472];
+    uint8_t *frame = ns->tx_frame;
+    uint8_t *udp = frame + 34;
     uint16_t ulen = (uint16_t)(8u + len);
-    if (ulen > sizeof(udp)) return -1;
+    if ((uint32_t)34u + ulen > sizeof(ns->tx_frame)) return -1;
     wr16be(udp, src_port);
     wr16be(udp + 2, dst_port);
     wr16be(udp + 4, ulen);
     wr16be(udp + 6, 0u);
     if (len > 0u) memcpy(udp + 8, data, len);
-    return tx_ipv4(ns, dst_ip, dst_mac, 17u, udp, ulen);
+    return tx_ipv4_hdr(ns, frame, dst_ip, dst_mac, 17u, ulen);
 }
 
 static uint16_t tcp_checksum(const uint8_t src_ip[4], const uint8_t dst_ip[4],
@@ -145,12 +153,29 @@ int net_tx_arp_request(net_stack_t *ns, const uint8_t target_ip[4])
     return ns->tx_fn(ns->tx_ctx, req, 42u);
 }
 
+void net_next_hop(const net_stack_t *ns, const uint8_t dst_ip[4], uint8_t hop_out[4])
+{
+    uint8_t has_mask = (uint8_t)(ns->netmask[0] | ns->netmask[1] | ns->netmask[2] | ns->netmask[3]);
+    uint8_t has_gw   = (uint8_t)(ns->gateway[0] | ns->gateway[1] | ns->gateway[2] | ns->gateway[3]);
+    if (has_mask && has_gw) {
+        int i;
+        for (i = 0; i < 4; i++) {
+            if ((ns->local_ip[i] & ns->netmask[i]) != (dst_ip[i] & ns->netmask[i])) {
+                memcpy(hop_out, ns->gateway, 4);
+                return;
+            }
+        }
+    }
+    memcpy(hop_out, dst_ip, 4);
+}
+
 static int tx_tcp_seg(net_stack_t *ns, net_tcp_sock_t *s, uint8_t flags,
                       const uint8_t *data, uint16_t len)
 {
-    uint8_t seg[1460];
+    uint8_t *frame = ns->tx_frame;
+    uint8_t *seg = frame + 34;
     uint16_t seg_len = (uint16_t)(20u + len);
-    if ((uint32_t)20u + len > sizeof(seg)) return -1;
+    if ((uint32_t)34u + seg_len > sizeof(ns->tx_frame)) return -1;
     wr16be(seg, s->local_port);
     wr16be(seg + 2, s->remote_port);
     wr32be(seg + 4, s->snd_nxt);
@@ -162,7 +187,7 @@ static int tx_tcp_seg(net_stack_t *ns, net_tcp_sock_t *s, uint8_t flags,
     wr16be(seg + 18, 0u);
     if (len > 0u) memcpy(seg + 20, data, len);
     wr16be(seg + 16, tcp_checksum(ns->local_ip, s->remote_ip, seg, seg_len));
-    return tx_ipv4(ns, s->remote_ip, s->remote_mac, 6u, seg, seg_len);
+    return tx_ipv4_hdr(ns, frame, s->remote_ip, s->remote_mac, 6u, seg_len);
 }
 
 int net_tcp_connect(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],
@@ -292,15 +317,19 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
         pay_len = (uint16_t)(ip_tot - ihl);
 
         if (proto == 1u && pay_len >= 8u && pay[0] == 8u) {
-            /* ICMP echo request -> echo reply */
-            uint8_t icmp[512];
+            /* ICMP echo request -> echo reply (in-place in ns->tx_frame) */
             ns->rx_icmp_echo++;
-            if (pay_len <= sizeof(icmp)) {
-                memcpy(icmp, pay, pay_len);
+            if (pay_len <= 1480u) {
+                uint8_t src_ip[4];
+                uint8_t src_mac[6];
+                uint8_t *icmp = ns->tx_frame + 34;
+                memcpy(src_ip, ip + 12, 4);
+                memcpy(src_mac, frame + 6, 6);
+                memmove(icmp, pay, pay_len);
                 icmp[0] = 0u;
                 wr16be(icmp + 2, 0u);
                 wr16be(icmp + 2, ip_checksum(icmp, pay_len));
-                (void)tx_ipv4(ns, ip + 12, frame + 6, 1u, icmp, pay_len);
+                (void)tx_ipv4_hdr(ns, ns->tx_frame, src_ip, src_mac, 1u, pay_len);
             }
         } else if (proto == 17u && pay_len >= 8u && ns->udp_cb) {
             uint16_t sport = rd16be(pay);

@@ -104,6 +104,11 @@ def build_clb_index(text: str) -> tuple[dict[tuple[int, int], str], dict[str, se
     return tiles, arcs, used
 
 
+_BAD_LIOIS_W6_RE = re.compile(
+    r"pip\s+(?:(?:LIOIS_X0Y28|LIOIS_X0Y32|LIOIS_X0Y33|LIOIS_X0Y34|LIOIS_PCI_X0Y40|LIOIS_PCI_X0Y41)\s+W6(?:MID|END)\d+\s*->\s*\S+|LIOIS_BRK_X0Y54\s+W6(?:MID|END)\d+\s*->\s*E2BEG\d+)\s*,"
+)
+
+
 def splice_clb_wire(
     text: str,
     pad: str,
@@ -235,7 +240,7 @@ def splice_clb_wire(
                         drop.add(p)
                     continue
                 if re.match(r"^L[HV]\d+$", d):
-                    if not any(s2 == d for (_, s2, _) in cur):
+                    if not any(s2.startswith(d[:2]) for (_, s2, _) in cur):
                         drop.add(p)
                     continue
                 if re.match(r"^OMUX(\d+)$", d):
@@ -673,16 +678,38 @@ def main() -> int:
         # 2. Top-edge BUFGMUX pixel clock switch (I0, I1, S)
         bufg_pix = find_inst_name(text, ("u_clk_vga.u_bufg_pix", "u_bufg_pix"))
         if bufg_pix:
-            ensure_route(
-                bufg_pix, "I0",
-                (
-                    "CLKT_LL_X29Y77 CLKV_W2MID4 -> CLKT_CLKDUB2",
-                    "CLKT_LL_X29Y77 CLKV_W2MID5 -> CLKT_CLKDUB2",
-                ),
-                [
-                    "CLB_X8Y56 YQ1 -> OMUX9",
-                    "CLB_X8Y56 OMUX9 -> BY1",
-                    "CLB_X8Y56 BY1 -> BY_PINWIRE1",
+            def ensure_bufg_pix_i0() -> None:
+                nonlocal text, need_par
+                if not (bufg_pix and has_inpin(text, bufg_pix, "I0")):
+                    return
+                _, _, blk_i0 = find_net_block(text, bufg_pix, "I0")
+                if any(
+                    f"pip {arc}" in blk_i0
+                    for arc in (
+                        "CLKT_LL_X29Y77 CLKV_W2MID4 -> CLKT_CLKDUB2",
+                        "CLKT_LL_X29Y77 CLKV_W2MID5 -> CLKT_CLKDUB2",
+                    )
+                ):
+                    return
+                tiles, arcs, used = build_clb_index(text)
+                for x in range(29, 34):
+                    for y in range(60, 73):
+                        tiles.setdefault((x, y), f"CLB_X{x}Y{y}")
+                has_by = bool(re.search(r'inpin\s+"[^"]+"\s+BY\s*,', blk_i0))
+                has_other_inpin = any(
+                    not (m.group(1) == bufg_pix and m.group(2) == "I0")
+                    for m in re.finditer(r'inpin\s+"([^"]+)"\s+(\S+)\s*,', blk_i0)
+                )
+                by_pips = (
+                    [
+                        "CLB_X8Y56 YQ1 -> OMUX9",
+                        "CLB_X8Y56 OMUX9 -> BY1",
+                        "CLB_X8Y56 BY1 -> BY_PINWIRE1",
+                    ]
+                    if has_by
+                    else []
+                )
+                i0_stem = [
                     "CLB_X8Y56 YQ1 -> OMUX12",
                     "CLB_X9Y57 OMUX_NE12 -> E6BEG5",
                     "CLB_X15Y57 E6END5 -> E6BEG5",
@@ -690,18 +717,81 @@ def main() -> int:
                     "CLB_X27Y57 E6END5 -> E6BEG5",
                     "CLB_X30Y57 E6MID5 -> N6BEG5",
                     "CLB_X30Y63 N6END5 -> N6BEG7",
-                    "CLB_X30Y69 N6END7 -> N2BEG7",
-                    "CLB_X30Y71 N2END7 -> N2BEG7",
-                    "TIOIS_X30Y77 N2END_N7 -> E2BEG0",
-                    "CLB_X32Y72 E2END_S0 -> N2BEG7",
+                ]
+                i0_head = by_pips + i0_stem
+                i0_tail = [
                     "TTERMCLKA_X32Y77 TTERM_N2MID7 -> TTERM_S2END7",
                     "TIOIS_X32Y77 S2END7 -> W2BEG5",
                     "TIOIS_X30Y77 W2END5 -> W2BEG5",
                     "CLKT_LL_X29Y77 CLKV_W2MID5 -> CLKT_CLKDUB2",
                     "CLKT_LL_X29Y77 CLKT_CLKDUB2 -> CLKT_GCLK2",
                     "CLKT_LL_X29Y77 CLKT_GCLK2 -> CLKT_GCLKIN02",
-                ],
-            )
+                ]
+                cur_pips = {(m.group(1), m.group(3)) for m in _PIP_RE.finditer(blk_i0)}
+                blocked = used - cur_pips
+                def _free(pips_chk: list[str]) -> bool:
+                    for sp in pips_chk:
+                        parts = sp.split()
+                        if len(parts) >= 4 and (parts[0], parts[3]) in blocked:
+                            return False
+                    return True
+                if _free(i0_stem[5:]) and _free(i0_tail):
+                    q: list[tuple[tuple[int, int, str], list[str]]] = [((30, 69, "N6END7"), [])]
+                    seen = {(30, 69, "N6END7")}
+                    bridge: list[str] | None = None
+                    while q and bridge is None:
+                        (cx, cy, cw), bp = q.pop(0)
+                        ct = tiles[(cx, cy)]
+                        for ow in arcs.get(cw, ()):
+                            if (ct, ow) in blocked:
+                                continue
+                            if cx == 32 and cy == 72 and ow == "N2BEG7":
+                                bridge = bp + [f"{ct} {cw} -> {ow}"]
+                                break
+                            for nx, ny, nw in _step_wire(cx, cy, ow):
+                                if (nx, ny) not in tiles or tiles[(nx, ny)].startswith("BRAM"):
+                                    continue
+                                if len(ow) >= 2 and ow[1] == "6" and (ny <= 38) != (cy <= 38):
+                                    continue
+                                if abs(nx - 32) > 8 or abs(ny - 72) > 12:
+                                    continue
+                                if (nx, ny, nw) not in seen:
+                                    seen.add((nx, ny, nw))
+                                    q.append(((nx, ny, nw), bp + [f"{ct} {cw} -> {ow}"]))
+                    if bridge is not None:
+                        text = replace_net_pips(text, bufg_pix, "I0", i0_head + bridge + i0_tail)
+                        if not has_by and has_other_inpin:
+                            need_par = True
+                        print("g1_route_patch: BFS-spliced u_clk_vga.u_bufg_pix.I0 -> CLKT_LL_X29Y77 CLKV_W2MID5 -> CLKT_CLKDUB2")
+                        return
+                ensure_route(
+                    bufg_pix, "I0",
+                    (
+                        "CLKT_LL_X29Y77 CLKV_W2MID4 -> CLKT_CLKDUB2",
+                        "CLKT_LL_X29Y77 CLKV_W2MID5 -> CLKT_CLKDUB2",
+                    ),
+                    by_pips + [
+                        "CLB_X8Y56 YQ1 -> OMUX12",
+                        "CLB_X9Y57 OMUX_NE12 -> E6BEG5",
+                        "CLB_X15Y57 E6END5 -> E6BEG5",
+                        "CLB_X21Y57 E6END5 -> E6BEG5",
+                        "CLB_X27Y57 E6END5 -> E6BEG5",
+                        "CLB_X30Y57 E6MID5 -> N6BEG5",
+                        "CLB_X30Y63 N6END5 -> N6BEG7",
+                        "CLB_X30Y69 N6END7 -> N2BEG7",
+                        "CLB_X30Y71 N2END7 -> N2BEG7",
+                        "TIOIS_X30Y77 N2END_N7 -> E2BEG0",
+                        "CLB_X32Y72 E2END_S0 -> N2BEG7",
+                        "TTERMCLKA_X32Y77 TTERM_N2MID7 -> TTERM_S2END7",
+                        "TIOIS_X32Y77 S2END7 -> W2BEG5",
+                        "TIOIS_X30Y77 W2END5 -> W2BEG5",
+                        "CLKT_LL_X29Y77 CLKV_W2MID5 -> CLKT_CLKDUB2",
+                        "CLKT_LL_X29Y77 CLKT_CLKDUB2 -> CLKT_GCLK2",
+                        "CLKT_LL_X29Y77 CLKT_GCLK2 -> CLKT_GCLKIN02",
+                    ],
+                )
+
+            ensure_bufg_pix_i0()
             ensure_route(
                 bufg_pix, "I1",
                 ("CLKT_LL_X29Y77 CLKV_W2END7 -> CLKT_CLKDUB3",),
@@ -840,6 +930,30 @@ def main() -> int:
                     text = res
                     print(f"g1_route_patch: BFS-spliced {pad}.O1 -> {tile} S2BEG4 -> IOIS_G3_B0")
                     return
+                if dst_y + 2 <= 76:
+                    m_up = re.search(rf"\b(LIOIS\w*_X0Y{dst_y + 2})\b", text)
+                    if m_up and (m_up.group(1), "S2BEG4") not in idx_state[2]:
+                        up_tile = m_up.group(1)
+                        res = splice_clb_wire(
+                            text,
+                            pad,
+                            "O1",
+                            1,
+                            dst_y + 2,
+                            "W2BEG4",
+                            tile,
+                            "IOIS_G3_B0",
+                            [
+                                f"{up_tile} W2MID4 -> S2BEG4",
+                                f"{tile} S2END4 -> S2BEG4",
+                                f"{tile} S2BEG4 -> IOIS_G3_B0",
+                            ],
+                            idx_state,
+                        )
+                        if res is not None:
+                            text = res
+                            print(f"g1_route_patch: BFS-spliced {pad}.O1 -> {up_tile} -> {tile} S2BEG4 -> IOIS_G3_B0")
+                            return
             print(f"g1_route_patch: steering {pad}.O1 -> {tile} S2BEG4 -> IOIS_G3_B0")
             text = replace_net_pips(text, pad, "O1", [f"{tile} W2MID4 -> S2BEG4", f"{tile} S2BEG4 -> IOIS_G3_B0"])
             idx_state = None
@@ -898,6 +1012,43 @@ def main() -> int:
                 text = res
                 print("g1_route_patch: BFS-spliced eth_mdio.T1 -> LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0")
                 return
+            y28_targets = (
+                (1, 28, "W2BEG6", ["LIOIS_X0Y28 W2MID6 -> S2BEG6", "LIOIS_X0Y26 S2END6 -> S2BEG6", "LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0"]),
+                (2, 28, "W2BEG4", ["LIOIS_X0Y28 W2END4 -> S2BEG6", "LIOIS_X0Y26 S2END6 -> S2BEG6", "LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0"]),
+            )
+            if ("LIOIS_X0Y28", "S2BEG6") not in idx_state[2]:
+                for dx, dy, dw, tail in y28_targets:
+                    res = splice_clb_wire(text, "eth_mdio", "T1", dx, dy, dw, "LIOIS_X0Y26", "IOIS_G1_B0", tail, idx_state)
+                    if res is not None:
+                        text = res
+                        idx_state = None
+                        print("g1_route_patch: BFS-spliced eth_mdio.T1 -> LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0")
+                        return
+            s_p, e_p, blk = find_net_block(text, "eth_mdio", "T1")
+            if "pip CLB_X10Y25 LH12 -> W6BEG7 ," in blk:
+                all_targets = (
+                    (1, 26, "W2BEG6", ["LIOIS_X0Y26 W2MID6 -> S2BEG6", "LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0"]),
+                ) + y28_targets
+                for k in (5, 3, 1):
+                    if ("CLB_X10Y25", f"W6BEG{k}") in idx_state[2]:
+                        continue
+                    b2 = blk.replace("pip CLB_X10Y25 LH12 -> W6BEG7 ,", f"pip CLB_X10Y25 LH12 -> W6BEG{k} ,", 1)
+                    b2 = re.sub(r"  pip CLB_X1Y25 W6END7 -> W2BEG7 ,\s*\n", "", b2)
+                    b2 = re.sub(r"  pip LIOIS_X0Y25 W2MID7 -> N2BEG7 ,\s*\n", "", b2)
+                    t2 = text[:s_p] + b2 + text[e_p:]
+                    idx_try = build_clb_index(t2)
+                    for dx, dy, dw, tail in all_targets:
+                        if dy == 28 and ("LIOIS_X0Y28", "S2BEG6") in idx_try[2]:
+                            continue
+                        res = splice_clb_wire(
+                            t2, "eth_mdio", "T1", dx, dy, dw, "LIOIS_X0Y26", "IOIS_G1_B0", tail,
+                            idx_try, extra_seeds=((1, 25, f"W6END{k}"),),
+                        )
+                        if res is not None:
+                            text = res
+                            idx_state = None
+                            print("g1_route_patch: BFS-spliced eth_mdio.T1 -> LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0")
+                            return
             print("g1_route_patch: steering eth_mdio.T1 -> LIOIS_X0Y26 S2BEG6 -> IOIS_G1_B0")
             text = replace_net_pips(
                 text, "eth_mdio", "T1",
@@ -912,7 +1063,12 @@ def main() -> int:
             if not (idt_strb_ff and has_inpin(text, idt_strb_ff, "BY")):
                 return
             sb_i, eb_i, blk_sr = find_net_block(text, idt_strb_ff, "BY")
-            if "pip CLB_X1Y54 BX0 =- BY1" not in blk_sr and "pip CLB_X1Y54 BX0 -> BY1" not in blk_sr:
+            if (
+                "pip CLB_X1Y54 BX0 =- BY1" not in blk_sr
+                and "pip CLB_X1Y54 BX0 -> BY1" not in blk_sr
+                and not re.search(r"pip CLB_X1Y54 BX1 (?:->|=-) BY1", blk_sr)
+                and not re.search(r"pip LIOIS_BRK_X0Y54 W6(?:MID|END)\d+ -> E2BEG\d+", blk_sr)
+            ):
                 return
             for chk_tile, chk_wire in (("CLB_X1Y56", "S2BEG4"),):
                 pat_comp = re.compile(rf"pip {re.escape(chk_tile)} [^,\n]+ -> {re.escape(chk_wire)} ,")
@@ -930,7 +1086,9 @@ def main() -> int:
                         break
             sb_i, eb_i, blk_sr = find_net_block(text, idt_strb_ff, "BY")
             blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BX0 ,\s*\n", "", blk_sr)
-            blk_sr2 = re.sub(r"  pip LIOIS_BRK_X0Y54 [^,\n]+ -> E2BEG0 ,\s*\n", "", blk_sr2)
+            blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BX1 ,\s*\n", "", blk_sr2)
+            blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BY0 ,\s*\n", "", blk_sr2)
+            blk_sr2 = re.sub(r"  pip LIOIS_BRK_X0Y54 [^,\n]+ -> E2BEG\d+ ,\s*\n", "", blk_sr2)
             extra_seeds: tuple[tuple[int, int, str], ...] = ()
             head_pips: tuple[str, ...] = ()
             if "pip LIOIS_X0Y58 W6END3 -> S2BEG4 ," in blk_sr2:
@@ -982,6 +1140,7 @@ def main() -> int:
             ensure_idt_strobe_by()
             ensure_mdio_t1()
             if bufg_pix:
+                ensure_bufg_pix_i0()
                 ensure_bufg_pix_s()
 
         # 5. Unconditionally tie eth_txer O1_B to local VCC (bottom-left LIOIS IOIS_G3_B1 is stuck HIGH)
@@ -1063,18 +1222,44 @@ def main() -> int:
                 with open(in_pcf, "w", encoding="utf-8") as f:
                     f.write(pcf_new)
 
-        prune_vsync_antenna()
-        with open(xdl_mod, "w", encoding="utf-8") as f:
-            f.write(text)
-        run_cmd(["xdl", "-xdl2ncd", "-force", xdl_mod, ncd_mod])
-
-        if need_par:
+        for _ in range(3):
+            prune_vsync_antenna()
+            with open(xdl_mod, "w", encoding="utf-8") as f:
+                f.write(text)
+            run_cmd(["xdl", "-xdl2ncd", "-force", xdl_mod, ncd_mod])
+            if not need_par:
+                chk_text = text
+                final_ncd = ncd_mod
+                break
             run_cmd(["par", "-ol", "high", "-k", "-w", ncd_mod, ncd_par, in_pcf])
             run_cmd(["xdl", "-ncd2xdl", ncd_par, xdl_chk])
             with open(xdl_chk, "r", encoding="utf-8") as f:
-                chk_text = f.read()
-            final_ncd = ncd_par
+                text = f.read()
+            need_par = False
+            idx_state = None
+            before_fix = text
+            ensure_uart_txd()
+            ensure_vga_hsync()
+            ensure_vga_vsync()
+            prune_vsync_antenna()
+            for pad, tile in eth_b0_pads:
+                ensure_g3_b0(pad, tile)
+            ensure_idt_strobe_by()
+            ensure_mdio_t1()
+            if bufg_pix:
+                ensure_bufg_pix_i0()
+                ensure_bufg_pix_s()
+            if not need_par and text == before_fix:
+                chk_text = text
+                final_ncd = ncd_par
+                break
         else:
+            if need_par:
+                raise SystemExit("ERROR: g1_route_patch did not converge after 3 par -k passes")
+            prune_vsync_antenna()
+            with open(xdl_mod, "w", encoding="utf-8") as f:
+                f.write(text)
+            run_cmd(["xdl", "-xdl2ncd", "-force", xdl_mod, ncd_mod])
             chk_text = text
             final_ncd = ncd_mod
 
@@ -1108,8 +1293,13 @@ def main() -> int:
         idt_strb_ff = find_inst_name(chk_text, ("u_clk_vga.idt_strobe",))
         if idt_strb_ff and has_inpin(chk_text, idt_strb_ff, "BY"):
             _, _, blk_sr = find_net_block(chk_text, idt_strb_ff, "BY")
-            if "pip CLB_X1Y54 BX0 =- BY1" in blk_sr or "pip CLB_X1Y54 BX0 -> BY1" in blk_sr:
-                raise SystemExit(f"ERROR: bad {idt_strb_ff}.BY route (CLB_X1Y54 BX0->BY1):\n{blk_sr}")
+            if (
+                "pip CLB_X1Y54 BX0 =- BY1" in blk_sr
+                or "pip CLB_X1Y54 BX0 -> BY1" in blk_sr
+                or re.search(r"pip CLB_X1Y54 BX1 (?:->|=-) BY1", blk_sr)
+                or re.search(r"pip LIOIS_BRK_X0Y54 W6(?:MID|END)\d+ -> E2BEG\d+", blk_sr)
+            ):
+                raise SystemExit(f"ERROR: bad {idt_strb_ff}.BY route:\n{blk_sr}")
 
         if bufg_pix:
             assert_arc(
@@ -1143,6 +1333,13 @@ def main() -> int:
                 _, _, blk = find_net_block(chk_text, pad, "O2")
                 if f"{tile} " not in blk or "-> IOIS_G4_B1" not in blk:
                     raise SystemExit(f"ERROR: bad {pad}.O2 route:\n{blk}")
+
+        bad_w6 = []
+        for nm in re.finditer(r'net\s+"([^"]+)"[^;]*?;', chk_text, re.DOTALL):
+            for bm in _BAD_LIOIS_W6_RE.finditer(nm.group(0)):
+                bad_w6.append(f"{nm.group(1)}: {bm.group(0)}")
+        if bad_w6:
+            raise SystemExit("ERROR: proven-bad left-edge LIOIS W6 PIP(s) found:\n  " + "\n  ".join(bad_w6))
 
         with open(final_ncd, "rb") as src, open(out_ncd, "wb") as dst:
             dst.write(src.read())

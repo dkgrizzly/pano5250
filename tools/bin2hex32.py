@@ -12,6 +12,8 @@ def main():
     p.add_argument("input", help="Input raw binary file")
     p.add_argument("-o", "--output", required=True, help="Output hex file")
     p.add_argument("--words", type=int, default=4096, help="Total SRAM words to pad to")
+    p.add_argument("--skip-words", type=int, default=0, help="Leading 32-bit words to skip")
+    p.add_argument("--slice", action="store_true", help="Allow truncating trailing words beyond --words")
     args = p.parse_args()
 
     with open(args.input, "rb") as f:
@@ -21,9 +23,17 @@ def main():
     if pad_len:
         data += b"\x00" * pad_len
 
+    skip_bytes = args.skip_words * 4
+    if skip_bytes >= len(data):
+        data = b""
+    elif skip_bytes > 0:
+        data = data[skip_bytes:]
+
     n_words = len(data) // 4
-    if n_words > args.words:
+    if not args.slice and args.skip_words == 0 and n_words > args.words:
         raise SystemExit(f"ERROR: image has {n_words} words, exceeds --words={args.words}")
+    if n_words > args.words:
+        n_words = args.words
 
     out_dir = os.path.dirname(args.output)
     if out_dir:

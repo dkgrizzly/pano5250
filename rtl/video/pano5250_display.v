@@ -12,8 +12,10 @@
 // Pipeline latency from internal timing generator to RGB/sync outputs: 4 cycles.
 
 module pano5250_display #(
-    parameter FONT_HEX    = "build/font_8x16.hex",
-    parameter VGA_640X480 = 0
+    parameter FONT_HEX     = "build/font_8x16.hex",
+    parameter VGA_640X480  = 0,
+    parameter VGA_1280X960 = 0,
+    parameter CELL_AW      = 12
 ) (
     input  wire        pix_clk,
     input  wire        rst,
@@ -40,6 +42,11 @@ module pano5250_display #(
     input  wire [4:0]  cursor_row,
     input  wire [7:0]  cursor_col,
 
+    // Separate hardware mouse cursor (cell border highlight)
+    input  wire        mouse_en,
+    input  wire [4:0]  mouse_row,
+    input  wire [7:0]  mouse_col,
+
     // Video outputs (RGB888 + sync/DE)
     output reg  [7:0]  rgb_r,
     output reg  [7:0]  rgb_g,
@@ -60,7 +67,8 @@ module pano5250_display #(
     wire        de_raw;
 
     pano5250_timing #(
-        .VGA_640X480 (VGA_640X480)
+        .VGA_640X480  (VGA_640X480),
+        .VGA_1280X960 (VGA_1280X960)
     ) u_timing (
         .clk         (pix_clk),
         .rst         (rst),
@@ -98,11 +106,13 @@ module pano5250_display #(
     wire [11:0] x_off      = VGA_640X480 ? 12'd0
                            : (mode_132 ? (mode_timing ? 12'd246 : 12'd46)
                                        : (mode_timing ? 12'd200 : 12'd0));
-    wire [11:0] y_off      = VGA_640X480 ? 12'd40
-                           : (mode_132 ? (mode_timing ? 12'd77  : 12'd64)
-                                       : (mode_timing ? 12'd125 : 12'd112));
+    wire [11:0] y_off      = VGA_640X480  ? 12'd40
+                           : (mode_132 ? (mode_timing ? 12'd77 : (VGA_1280X960 ? 12'd30 : 12'd64))
+                                       : (mode_timing ? 12'd125 : (VGA_1280X960 ? 12'd78 : 12'd112)));
     wire [11:0] grid_w     = VGA_640X480 ? 12'd640 : (mode_132 ? 12'd1188 : 12'd1280);
-    wire [11:0] grid_h     = VGA_640X480 ? 12'd400 : (mode_132 ? 12'd896  : 12'd800);
+    wire [11:0] grid_h     = VGA_640X480  ? 12'd400
+                           : VGA_1280X960 ? (mode_132 ? 12'd900 : 12'd804)
+                                          : (mode_132 ? 12'd896 : 12'd800);
 
     wire [3:0]  sub_x_max  = (VGA_640X480 || mode_132) ? ((VGA_640X480) ? 4'd7 : 4'd8) : 4'd15;
     wire [4:0]  sub_y_max  = VGA_640X480 ? 5'd15 : 5'd31;
@@ -120,6 +130,11 @@ module pano5250_display #(
     reg [4:0]  sub_y;
     reg [4:0]  row;
     reg [11:0] row_base;
+    reg        in_oia_gap;
+    reg [1:0]  oia_gap_cnt;
+
+    wire s0_in_gap   = (VGA_1280X960 && !VGA_640X480 && !mode_timing) ? in_oia_gap : 1'b0;
+    wire s0_gap_rule = s0_in_grid && s0_in_gap && (oia_gap_cnt >= 2'd2);
 
     // Counter update rules:
     //   - `h_cnt` inside timing module drives registered `hsync_raw/vsync_raw/de_raw`
@@ -138,11 +153,21 @@ module pano5250_display #(
     //       So register `h_cnt_d1`? Even simpler: feed `de_next`, `hsync_next`, `vsync_next`
     //       computed from `h_cnt`/`v_cnt` directly into Stage 1! That guarantees exact
     //       pixel-0 alignment with `h_cnt == 0` and `x_off == 0`.
-    wire [11:0] h_sync_s = VGA_640X480 ? 12'd656 : (mode_timing ? 12'd1784 : 12'd1328);
-    wire [11:0] h_sync_e = VGA_640X480 ? 12'd752 : (mode_timing ? 12'd1960 : 12'd1440);
-    wire [11:0] v_act    = VGA_640X480 ? 12'd480 : (mode_timing ? 12'd1050 : 12'd1024);
-    wire [11:0] v_sync_s = VGA_640X480 ? 12'd490 : (mode_timing ? 12'd1053 : 12'd1025);
-    wire [11:0] v_sync_e = VGA_640X480 ? 12'd492 : (mode_timing ? 12'd1059 : 12'd1028);
+    wire [11:0] h_sync_s = VGA_640X480  ? 12'd656
+                         : mode_timing  ? 12'd1784
+                         : VGA_1280X960 ? 12'd1376 : 12'd1328;
+    wire [11:0] h_sync_e = VGA_640X480  ? 12'd752
+                         : mode_timing  ? 12'd1960
+                         : VGA_1280X960 ? 12'd1488 : 12'd1440;
+    wire [11:0] v_act    = VGA_640X480  ? 12'd480
+                         : mode_timing  ? 12'd1050
+                         : VGA_1280X960 ? 12'd960  : 12'd1024;
+    wire [11:0] v_sync_s = VGA_640X480  ? 12'd490
+                         : mode_timing  ? 12'd1053
+                         : VGA_1280X960 ? 12'd961  : 12'd1025;
+    wire [11:0] v_sync_e = VGA_640X480  ? 12'd492
+                         : mode_timing  ? 12'd1059
+                         : VGA_1280X960 ? 12'd964  : 12'd1028;
 
     wire hsync_s0 = (VGA_640X480 || mode_timing) ? ~((h_cnt >= h_sync_s) && (h_cnt < h_sync_e))
                                                  :  ((h_cnt >= h_sync_s) && (h_cnt < h_sync_e));
@@ -155,11 +180,13 @@ module pano5250_display #(
 
     always @(posedge pix_clk) begin
         if (rst) begin
-            sub_x    <= 4'd0;
-            col      <= 8'd0;
-            sub_y    <= 5'd0;
-            row      <= 5'd0;
-            row_base <= 12'd0;
+            sub_x       <= 4'd0;
+            col         <= 8'd0;
+            sub_y       <= 5'd0;
+            row         <= 5'd0;
+            row_base    <= 12'd0;
+            in_oia_gap  <= 1'b0;
+            oia_gap_cnt <= 2'd0;
         end else begin
             // Horizontal character counters
             if (!h_in_grid) begin
@@ -174,14 +201,30 @@ module pano5250_display #(
 
             // Vertical character counters advance once per line at h_cnt == h_act
             if (!v_in_grid) begin
-                sub_y    <= 5'd0;
-                row      <= 5'd0;
-                row_base <= 12'd0;
+                sub_y       <= 5'd0;
+                row         <= 5'd0;
+                row_base    <= 12'd0;
+                in_oia_gap  <= 1'b0;
+                oia_gap_cnt <= 2'd0;
             end else if (h_cnt == h_act) begin
-                if (sub_y == sub_y_max) begin
-                    sub_y    <= 5'd0;
-                    row      <= row + 5'd1;
-                    row_base <= row_base + row_stride;
+                if (in_oia_gap) begin
+                    if (oia_gap_cnt == 2'd3) begin
+                        in_oia_gap  <= 1'b0;
+                        oia_gap_cnt <= 2'd0;
+                        row         <= row + 5'd1;
+                        row_base    <= row_base + row_stride;
+                    end else begin
+                        oia_gap_cnt <= oia_gap_cnt + 2'd1;
+                    end
+                end else if (sub_y == sub_y_max) begin
+                    sub_y <= 5'd0;
+                    if (VGA_1280X960 && !VGA_640X480 && !mode_timing && (row == (oia_row - 5'd1))) begin
+                        in_oia_gap  <= 1'b1;
+                        oia_gap_cnt <= 2'd0;
+                    end else begin
+                        row      <= row + 5'd1;
+                        row_base <= row_base + row_stride;
+                    end
                 end else begin
                     sub_y <= sub_y + 5'd1;
                 end
@@ -190,16 +233,17 @@ module pano5250_display #(
     end
 
     // ------------------------------------------------------------------
-    // 3. Stage 1: Simple dual-port Cell RAM (4096 x 16-bit -> BRAM)
+    // 3. Stage 1: Simple dual-port Cell RAM ((1<<CELL_AW) x 16-bit -> BRAM)
     // ------------------------------------------------------------------
-    reg [15:0] cell_ram [0:4095];
+    reg [15:0] cell_ram [0:(1<<CELL_AW)-1];
     reg [15:0] cell_rd_data;
 
     wire [11:0] s0_cell_addr = row_base + {4'd0, col};
+    wire _unused_addr_hi = |wr_addr | |s0_cell_addr;
 
     always @(posedge wr_clk) begin
         if (wr_en) begin
-            cell_ram[wr_addr] <= wr_data;
+            cell_ram[wr_addr[CELL_AW-1:0]] <= wr_data;
         end
     end
 
@@ -208,30 +252,36 @@ module pano5250_display #(
     reg [4:0] s1_row;
     reg [7:0] s1_col;
     reg       s1_in_grid;
+    reg       s1_in_gap;
+    reg       s1_gap_rule;
     reg       s1_hsync;
     reg       s1_vsync;
     reg       s1_de;
 
     always @(posedge pix_clk) begin
-        cell_rd_data <= cell_ram[s0_cell_addr];
+        cell_rd_data <= cell_ram[s0_cell_addr[CELL_AW-1:0]];
         if (rst) begin
-            s1_sub_x   <= 4'd0;
-            s1_sub_y   <= 5'd0;
-            s1_row     <= 5'd0;
-            s1_col     <= 8'd0;
-            s1_in_grid <= 1'b0;
-            s1_hsync   <= 1'b0;
-            s1_vsync   <= 1'b0;
-            s1_de      <= 1'b0;
+            s1_sub_x    <= 4'd0;
+            s1_sub_y    <= 5'd0;
+            s1_row      <= 5'd0;
+            s1_col      <= 8'd0;
+            s1_in_grid  <= 1'b0;
+            s1_in_gap   <= 1'b0;
+            s1_gap_rule <= 1'b0;
+            s1_hsync    <= 1'b0;
+            s1_vsync    <= 1'b0;
+            s1_de       <= 1'b0;
         end else begin
-            s1_sub_x   <= sub_x;
-            s1_sub_y   <= sub_y;
-            s1_row     <= row;
-            s1_col     <= col;
-            s1_in_grid <= s0_in_grid;
-            s1_hsync   <= hsync_s0;
-            s1_vsync   <= vsync_s0;
-            s1_de      <= de_s0;
+            s1_sub_x    <= sub_x;
+            s1_sub_y    <= sub_y;
+            s1_row      <= row;
+            s1_col      <= col;
+            s1_in_grid  <= s0_in_grid;
+            s1_in_gap   <= s0_in_gap;
+            s1_gap_rule <= s0_gap_rule;
+            s1_hsync    <= hsync_s0;
+            s1_vsync    <= vsync_s0;
+            s1_de       <= de_s0;
         end
     end
 
@@ -249,41 +299,77 @@ module pano5250_display #(
         .glyph_bits (s2_glyph_bits)
     );
 
+    wire       s1_box_glyph = (cell_rd_data[7:4] == 4'h8)
+                            || ((cell_rd_data[7:3] == 5'b10010) && (cell_rd_data[2:0] <= 3'd5));
+    wire [2:0] s1_sub_x_14  = s1_sub_x[3:1] + {2'b00, s1_sub_x[0]};
+    wire [2:0] s1_font_bit  = (VGA_640X480 || mode_132) ? (3'd7 - s1_sub_x[2:0])
+                            : s1_box_glyph              ? (3'd7 - s1_sub_x[3:1])
+                                                        : (3'd7 - s1_sub_x_14);
+    wire       s1_80_gap    = !VGA_640X480 && !mode_132 && !s1_box_glyph && (s1_sub_x >= 4'd14);
+    wire       s1_glyph_blk = (!VGA_640X480 && mode_132 && (s1_sub_x == 4'd8)) || s1_80_gap;
+    wire [3:0] s1_glyph_row = VGA_640X480 ? s1_sub_y[3:0] : s1_sub_y[4:1];
+    wire       s1_ul_row    = (s1_glyph_row == 4'd14);
+    wire       s1_cs_pos    = (s1_sub_x == 4'd0) && (s1_glyph_row == 4'd14);
+    wire       s1_cur_cell  = cursor_en && !s1_in_gap
+                            && (s1_row == cursor_row)
+                            && (s1_col == cursor_col)
+                            && (cursor_block ? 1'b1 : (s1_glyph_row >= 4'd13));
+    wire       s1_mouse_bdr = mouse_en && !s1_in_gap
+                            && (s1_row == mouse_row)
+                            && (s1_col == mouse_col)
+                            && ((s1_sub_y < 5'd2) || (s1_sub_y >= (sub_y_max - 5'd1))
+                             || (s1_sub_x < 4'd2) || (s1_sub_x >= (sub_x_max - 4'd1)));
+    wire       s1_oia_line  = oia_rule_en && (VGA_1280X960 && !VGA_640X480 && !mode_timing
+                                              ? s1_gap_rule
+                                              : ((s1_row == oia_row) && (s1_sub_y < (VGA_640X480 ? 5'd1 : 5'd2))));
+    wire       s1_split_ln  = split_en && !s1_in_gap && (s1_row == split_row) && (s1_sub_y < (VGA_640X480 ? 5'd1 : 5'd2));
+
     reg [7:0] s2_attr;
-    reg       s2_box_glyph;
-    reg [3:0] s2_sub_x;
-    reg [4:0] s2_sub_y;
-    reg [4:0] s2_row;
-    reg [7:0] s2_col;
+    reg [2:0] s2_font_bit_sel;
+    reg       s2_glyph_blank;
+    reg       s2_ul_row;
+    reg       s2_cs_pos;
+    reg       s2_cur_cell;
+    reg       s2_mouse_border;
+    reg       s2_rule_on;
     reg       s2_in_grid;
+    reg       s2_in_gap;
+    reg       s2_sub_y0;
     reg       s2_hsync;
     reg       s2_vsync;
     reg       s2_de;
 
     always @(posedge pix_clk) begin
         if (rst) begin
-            s2_attr      <= 8'd0;
-            s2_box_glyph <= 1'b0;
-            s2_sub_x     <= 4'd0;
-            s2_sub_y     <= 5'd0;
-            s2_row       <= 5'd0;
-            s2_col       <= 8'd0;
-            s2_in_grid   <= 1'b0;
-            s2_hsync     <= 1'b0;
-            s2_vsync     <= 1'b0;
-            s2_de        <= 1'b0;
+            s2_attr         <= 8'd0;
+            s2_font_bit_sel <= 3'd0;
+            s2_glyph_blank  <= 1'b0;
+            s2_ul_row       <= 1'b0;
+            s2_cs_pos       <= 1'b0;
+            s2_cur_cell     <= 1'b0;
+            s2_mouse_border <= 1'b0;
+            s2_rule_on      <= 1'b0;
+            s2_in_grid      <= 1'b0;
+            s2_in_gap       <= 1'b0;
+            s2_sub_y0       <= 1'b0;
+            s2_hsync        <= 1'b0;
+            s2_vsync        <= 1'b0;
+            s2_de           <= 1'b0;
         end else begin
-            s2_attr      <= cell_rd_data[15:8];
-            s2_box_glyph <= (cell_rd_data[7:4] == 4'h8)
-                         || ((cell_rd_data[7:3] == 5'b10010) && (cell_rd_data[2:0] <= 3'd5));
-            s2_sub_x     <= s1_sub_x;
-            s2_sub_y     <= s1_sub_y;
-            s2_row       <= s1_row;
-            s2_col       <= s1_col;
-            s2_in_grid   <= s1_in_grid;
-            s2_hsync     <= s1_hsync;
-            s2_vsync     <= s1_vsync;
-            s2_de        <= s1_de;
+            s2_attr         <= cell_rd_data[15:8];
+            s2_font_bit_sel <= s1_font_bit;
+            s2_glyph_blank  <= s1_glyph_blk;
+            s2_ul_row       <= s1_ul_row;
+            s2_cs_pos       <= s1_cs_pos;
+            s2_cur_cell     <= s1_cur_cell;
+            s2_mouse_border <= s1_mouse_bdr;
+            s2_rule_on      <= s1_oia_line || s1_split_ln;
+            s2_in_grid      <= s1_in_grid;
+            s2_in_gap       <= s1_in_gap;
+            s2_sub_y0       <= s1_sub_y[0];
+            s2_hsync        <= s1_hsync;
+            s2_vsync        <= s1_vsync;
+            s2_de           <= s1_de;
         end
     end
 
@@ -297,31 +383,18 @@ module pano5250_display #(
     wire       attr_cs    = s2_attr[6];
     wire       attr_nd    = s2_attr[7];
 
-    wire [2:0] s2_sub_x_14  = s2_sub_x[3:1] + {2'b00, s2_sub_x[0]};
-    wire       s2_80_gap    = !VGA_640X480 && !mode_132 && !s2_box_glyph && (s2_sub_x >= 4'd14);
-    wire [2:0] font_bit_sel = (VGA_640X480 || mode_132) ? (3'd7 - s2_sub_x[2:0])
-                            : s2_box_glyph              ? (3'd7 - s2_sub_x[3:1])
-                                                        : (3'd7 - s2_sub_x_14);
-    wire       glyph_px = ((!VGA_640X480 && mode_132 && (s2_sub_x == 4'd8)) || s2_80_gap)
-                        ? 1'b0
-                        : s2_glyph_bits[font_bit_sel];
+    wire       glyph_px = s2_glyph_blank ? 1'b0 : s2_glyph_bits[s2_font_bit_sel];
 
-    wire [3:0] glyph_row_s2 = VGA_640X480 ? s2_sub_y[3:0] : s2_sub_y[4:1];
-    wire       ul_px = attr_ul && (glyph_row_s2 == 4'd14);
-    wire       cs_px = attr_cs && (s2_sub_x == 4'd0) && (glyph_row_s2 == 4'd14);
+    wire       ul_px = attr_ul && s2_ul_row;
+    wire       cs_px = attr_cs && s2_cs_pos;
 
     wire       fg_raw = attr_nd ? 1'b0 : ((attr_bl && blink_phase) ? 1'b0 : (glyph_px | ul_px | cs_px));
     wire       fg_ri  = attr_ri ? ~fg_raw : fg_raw;
 
-    wire       cur_hit = cursor_en
-                       && (s2_row == cursor_row)
-                       && (s2_col == cursor_col)
-                       && (!cursor_blink || !blink_phase);
-    wire       cur_px  = cur_hit && (cursor_block ? 1'b1 : (glyph_row_s2 >= 4'd13));
-    wire       px_on   = cur_px ? ~fg_ri : fg_ri;
+    wire       cur_px  = s2_cur_cell && (!cursor_blink || !blink_phase);
+    wire       px_text = s2_in_gap ? 1'b0 : (cur_px ? ~fg_ri : fg_ri);
 
-    wire       oia_line   = oia_rule_en && (s2_row == oia_row) && (s2_sub_y < (VGA_640X480 ? 5'd1 : 5'd2));
-    wire       split_line = split_en    && (s2_row == split_row) && (s2_sub_y < (VGA_640X480 ? 5'd1 : 5'd2));
+    wire       px_on   = s2_mouse_border ? ~px_text : px_text;
 
     // Palette lookup
     reg [23:0] pal_fg;
@@ -384,7 +457,7 @@ module pano5250_display #(
         endcase
     end
 
-    wire dim_scanline = VGA_640X480 ? 1'b0 : (scanline_en && s2_sub_y[0]);
+    wire dim_scanline = VGA_640X480 ? 1'b0 : (scanline_en && s2_sub_y0);
 
     // Stage 3a: Register pixel decision and palette lookup to close >108 MHz timing
     reg        s3_px_on;
@@ -410,7 +483,7 @@ module pano5250_display #(
             s3_de       <= 1'b0;
         end else begin
             s3_px_on    <= px_on;
-            s3_rule_on  <= oia_line || split_line;
+            s3_rule_on  <= s2_rule_on;
             s3_pal_fg   <= pal_fg;
             s3_pal_rule <= pal_rule;
             s3_dim      <= dim_scanline;

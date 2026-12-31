@@ -10,18 +10,27 @@
 //   0x2000_2000 .. 0x2000_200F    Timer and GPIO
 
 module pano5250_soc #(
-    parameter        BOOT_HEX      = "build/fw_m1.hex",
-    parameter        FONT_HEX      = "build/font_8x16.hex",
-    parameter        SRAM_WORDS    = 4096,   // 16 KB (G2) or 2048 = 8 KB (G1)
-    parameter        SRAM_AW       = 12,     // log2(SRAM_WORDS)
-    parameter        SRAM_HI_WORDS = 0,      // optional upper SRAM bank (G1: 4096 = 16 KB)
-    parameter        SRAM_HI_AW    = 12,     // log2(SRAM_HI_WORDS)
+    parameter        BOOT_HEX       = "build/fw_m1.hex",
+    parameter        BOOT_HI_HEX    = "",
+    parameter        BOOT_TOP_HEX   = "",
+    parameter        BOOT_ROM_HEX   = "",
+    parameter        FONT_HEX       = "build/font_8x16.hex",
+    parameter        SRAM_WORDS     = 4096,   // 16 KB (G2) or 8192 = 32 KB (G1)
+    parameter        SRAM_AW        = 12,     // log2(SRAM_WORDS)
+    parameter        SRAM_HI_WORDS  = 0,      // optional upper SRAM bank (G1: 4096 = 16 KB)
+    parameter        SRAM_HI_AW     = 12,     // log2(SRAM_HI_WORDS)
+    parameter        SRAM_TOP_WORDS = 0,      // optional top SRAM bank at 0xC000 (G1: 2048 = 8 KB)
+    parameter        SRAM_TOP_AW    = 11,     // log2(SRAM_TOP_WORDS)
+    parameter        ROM_EX_WORDS   = 0,      // optional read-only ROM bank at 0x10000 (G1: 1024 = 4 KB)
+    parameter        ROM_EX_AW      = 10,     // log2(ROM_EX_WORDS)
+    parameter        CELL_AW       = 12,     // log2(cell_ram depth): 12=4096, 11=2048
     parameter        NUM_HEADS     = 2,
     parameter        ENABLE_CRYPTO = 1,
     parameter        USE_GMII_ETH    = 0,
     parameter        USE_ULPI_USB    = 0,
     parameter        USE_ISP1760_USB = 0,
     parameter        VGA_640X480     = 0,
+    parameter        VGA_1280X960    = 0,
     parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
@@ -170,14 +179,20 @@ module pano5250_soc #(
             reg [31:0] sram_hi [0:SRAM_HI_WORDS-1];
             reg [31:0] sram_lo_rdata;
             reg [31:0] sram_hi_rdata;
-            reg        sel_sram_hi_r;
+            wire [31:0] sram_top_rdata;
+            reg [1:0]  sel_sram_bank_r;
+            wire [31:0] rom_ex_rdata;
 
             initial begin
                 $readmemh(BOOT_HEX, sram);
+                if (BOOT_HI_HEX != "")
+                    $readmemh(BOOT_HI_HEX, sram_hi);
             end
 
-            wire sel_sram_hi = sel_sram &&  mem_addr[SRAM_AW+2];
-            wire sel_sram_lo = sel_sram && !mem_addr[SRAM_AW+2];
+            wire sel_sram_lo  = sel_sram && !mem_addr[16] && !mem_addr[SRAM_AW+2];
+            wire sel_sram_hi  = sel_sram && !mem_addr[16] &&  mem_addr[SRAM_AW+2] && ((SRAM_TOP_WORDS == 0) || !mem_addr[SRAM_HI_AW+2]);
+            wire sel_sram_top = sel_sram && !mem_addr[16] &&  mem_addr[SRAM_AW+2] &&  mem_addr[SRAM_HI_AW+2] && (SRAM_TOP_WORDS > 0);
+            wire sel_rom_ex   = sel_sram &&  mem_addr[16] && (ROM_EX_WORDS > 0);
             wire [SRAM_AW-1:0]    sram_waddr    = mem_addr[SRAM_AW+1:2];
             wire [SRAM_HI_AW-1:0] sram_hi_waddr = mem_addr[SRAM_HI_AW+1:2];
 
@@ -197,10 +212,53 @@ module pano5250_soc #(
                     sram_hi_rdata <= sram_hi[sram_hi_waddr];
                 end
                 if (sel_sram)
-                    sel_sram_hi_r <= sel_sram_hi;
+                    sel_sram_bank_r <= sel_rom_ex ? 2'd2 : sel_sram_top ? 2'd3 : sel_sram_hi ? 2'd1 : 2'd0;
             end
 
-            assign sram_rdata = sel_sram_hi_r ? sram_hi_rdata : sram_lo_rdata;
+            if (SRAM_TOP_WORDS > 0) begin : gen_sram_top
+                reg [31:0] sram_top [0:SRAM_TOP_WORDS-1];
+                reg [31:0] sram_top_rdata_r;
+                wire [SRAM_TOP_AW-1:0] sram_top_waddr = mem_addr[SRAM_TOP_AW+1:2];
+                initial begin
+                    if (BOOT_TOP_HEX != "")
+                        $readmemh(BOOT_TOP_HEX, sram_top);
+                end
+                always @(posedge clk) begin
+                    if (sel_sram_top) begin
+                        if (mem_wstrb[0]) sram_top[sram_top_waddr][7:0]   <= mem_wdata[7:0];
+                        if (mem_wstrb[1]) sram_top[sram_top_waddr][15:8]  <= mem_wdata[15:8];
+                        if (mem_wstrb[2]) sram_top[sram_top_waddr][23:16] <= mem_wdata[23:16];
+                        if (mem_wstrb[3]) sram_top[sram_top_waddr][31:24] <= mem_wdata[31:24];
+                        sram_top_rdata_r <= sram_top[sram_top_waddr];
+                    end
+                end
+                assign sram_top_rdata = sram_top_rdata_r;
+            end else begin : gen_no_sram_top
+                assign sram_top_rdata = 32'd0;
+                wire _unused_top = sel_sram_top;
+            end
+
+            if (ROM_EX_WORDS > 0) begin : gen_rom_ex
+                reg [31:0] rom_ex [0:ROM_EX_WORDS-1];
+                reg [31:0] rom_ex_rdata_r;
+                initial begin
+                    if (BOOT_ROM_HEX != "")
+                        $readmemh(BOOT_ROM_HEX, rom_ex);
+                end
+                always @(posedge clk) begin
+                    if (sel_rom_ex)
+                        rom_ex_rdata_r <= rom_ex[mem_addr[ROM_EX_AW+1:2]];
+                end
+                assign rom_ex_rdata = rom_ex_rdata_r;
+            end else begin : gen_no_rom_ex
+                assign rom_ex_rdata = 32'd0;
+                wire _unused_ex = sel_rom_ex;
+            end
+
+            assign sram_rdata = (sel_sram_bank_r == 2'd3) ? sram_top_rdata
+                              : (sel_sram_bank_r == 2'd2) ? rom_ex_rdata
+                              : (sel_sram_bank_r == 2'd1) ? sram_hi_rdata
+                                                          : sram_lo_rdata;
         end else begin : gen_sram_single
             reg [31:0] sram [0:SRAM_WORDS-1];
             reg [31:0] sram_lo_rdata;
@@ -414,6 +472,7 @@ module pano5250_soc #(
     reg [31:0] d0_ctrl;
     reg [31:0] d0_cursor;
     reg [31:0] d0_split;
+    reg [31:0] d0_mouse;
     wire       d0_ft;
 
     wire d0_is_cell = sel_disp0 && (mem_addr[15:14] != 2'b00);
@@ -424,11 +483,13 @@ module pano5250_soc #(
             d0_ctrl   <= 32'h0000_00A0; // oia_rule_en=1, cursor_en=1
             d0_cursor <= 32'd0;
             d0_split  <= 32'd12;
+            d0_mouse  <= 32'd0;
         end else if (d0_is_csr && bus_we) begin
-            case (mem_addr[3:2])
-                2'd0: d0_ctrl   <= mem_wdata;
-                2'd1: d0_cursor <= mem_wdata;
-                2'd2: d0_split  <= mem_wdata;
+            case (mem_addr[4:2])
+                3'd0: d0_ctrl   <= mem_wdata;
+                3'd1: d0_cursor <= mem_wdata;
+                3'd2: d0_split  <= mem_wdata;
+                3'd4: d0_mouse  <= mem_wdata;
                 default: ;
             endcase
         end
@@ -447,8 +508,10 @@ module pano5250_soc #(
     wire pix_rst = pix_rst_sync[1];
 
     pano5250_display #(
-        .FONT_HEX    (FONT_HEX),
-        .VGA_640X480 (VGA_640X480)
+        .FONT_HEX     (FONT_HEX),
+        .VGA_640X480  (VGA_640X480),
+        .VGA_1280X960 (VGA_1280X960),
+        .CELL_AW      (CELL_AW)
     ) u_disp0 (
         .pix_clk      (pix_clk),
         .rst          (pix_rst),
@@ -468,6 +531,9 @@ module pano5250_soc #(
         .cursor_blink (d0_ctrl[9]),
         .cursor_row   (d0_cursor[4:0]),
         .cursor_col   (d0_cursor[15:8]),
+        .mouse_en     (d0_mouse[16]),
+        .mouse_row    (d0_mouse[4:0]),
+        .mouse_col    (d0_mouse[15:8]),
         .rgb_r        (d0_r),
         .rgb_g        (d0_g),
         .rgb_b        (d0_b),
@@ -480,6 +546,7 @@ module pano5250_soc #(
     reg [31:0] d1_ctrl;
     reg [31:0] d1_cursor;
     reg [31:0] d1_split;
+    reg [31:0] d1_mouse;
 
     generate
         if (NUM_HEADS == 2) begin : gen_head1
@@ -492,11 +559,13 @@ module pano5250_soc #(
                     d1_ctrl   <= 32'h0000_00A0;
                     d1_cursor <= 32'd0;
                     d1_split  <= 32'd12;
+                    d1_mouse  <= 32'd0;
                 end else if (d1_is_csr && bus_we) begin
-                    case (mem_addr[3:2])
-                        2'd0: d1_ctrl   <= mem_wdata;
-                        2'd1: d1_cursor <= mem_wdata;
-                        2'd2: d1_split  <= mem_wdata;
+                    case (mem_addr[4:2])
+                        3'd0: d1_ctrl   <= mem_wdata;
+                        3'd1: d1_cursor <= mem_wdata;
+                        3'd2: d1_split  <= mem_wdata;
+                        3'd4: d1_mouse  <= mem_wdata;
                         default: ;
                     endcase
                 end
@@ -523,6 +592,9 @@ module pano5250_soc #(
                 .cursor_blink (d1_ctrl[9]),
                 .cursor_row   (d1_cursor[4:0]),
                 .cursor_col   (d1_cursor[15:8]),
+                .mouse_en     (d1_mouse[16]),
+                .mouse_row    (d1_mouse[4:0]),
+                .mouse_col    (d1_mouse[15:8]),
                 .rgb_r        (d1_r),
                 .rgb_g        (d1_g),
                 .rgb_b        (d1_b),
@@ -537,6 +609,7 @@ module pano5250_soc #(
                 d1_ctrl   = 32'd0;
                 d1_cursor = 32'd0;
                 d1_split  = 32'd0;
+                d1_mouse  = 32'd0;
             end
             assign d1_r     = 8'd0;
             assign d1_g     = 8'd0;
@@ -618,17 +691,20 @@ module pano5250_soc #(
         else if (sel_isp)
             mem_rdata = isp_rdata;
         else if (sel_disp0) begin
-            case (mem_addr[3:2])
-                2'd0:    mem_rdata = d0_ctrl;
-                2'd1:    mem_rdata = d0_cursor;
-                2'd2:    mem_rdata = d0_split;
-                default: mem_rdata = {31'd0, d0_ft};
+            case (mem_addr[4:2])
+                3'd0:    mem_rdata = d0_ctrl;
+                3'd1:    mem_rdata = d0_cursor;
+                3'd2:    mem_rdata = d0_split;
+                3'd3:    mem_rdata = {31'd0, d0_ft};
+                3'd4:    mem_rdata = d0_mouse;
+                default: mem_rdata = 32'd0;
             endcase
         end else if (sel_disp1) begin
-            case (mem_addr[3:2])
-                2'd0:    mem_rdata = d1_ctrl;
-                2'd1:    mem_rdata = d1_cursor;
-                2'd2:    mem_rdata = d1_split;
+            case (mem_addr[4:2])
+                3'd0:    mem_rdata = d1_ctrl;
+                3'd1:    mem_rdata = d1_cursor;
+                3'd2:    mem_rdata = d1_split;
+                3'd4:    mem_rdata = d1_mouse;
                 default: mem_rdata = 32'd0;
             endcase
         end else

@@ -55,7 +55,9 @@ typedef struct {
     uint8_t        kbd_122;
     uint8_t        codepage;
     uint8_t        keyclick;
-    uint8_t        reserved[3];
+    uint8_t        debug_oia;
+    uint8_t        cursor_blk;
+    uint8_t        reserved;
     ptcf_profile_t profiles[PTCF_MAX_PROFILES];
     uint32_t       crc32;
 } ptcf_config_t;

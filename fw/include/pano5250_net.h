@@ -45,6 +45,9 @@ typedef struct {
 typedef struct {
     uint8_t          local_mac[6];
     uint8_t          local_ip[4];
+    uint8_t          netmask[4];
+    uint8_t          gateway[4];
+    uint8_t          dns_ip[4];
     uint8_t          peer_mac[6];
     uint8_t          peer_ip[4];
     uint8_t          peer_valid;
@@ -56,6 +59,7 @@ typedef struct {
     net_udp_rx_fn    udp_cb;
     void            *udp_ctx;
     net_tcp_sock_t   sockets[NET_MAX_SOCKETS];
+    uint8_t          tx_frame[1514];
     uint32_t         rx_arp_count;
     uint32_t         rx_icmp_echo;
     uint32_t         rx_raw_l2_count;
@@ -65,6 +69,7 @@ void net_init(net_stack_t *ns, const uint8_t mac[6], const uint8_t ip[4],
               net_tx_frame_fn tx_fn, void *tx_ctx);
 void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len);
 int net_tx_arp_request(net_stack_t *ns, const uint8_t target_ip[4]);
+void net_next_hop(const net_stack_t *ns, const uint8_t dst_ip[4], uint8_t hop_out[4]);
 int net_tx_raw_l2(net_stack_t *ns, const uint8_t dst_mac[6],
                   const uint8_t *payload, uint16_t pay_len);
 int net_tx_udp(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],

@@ -128,12 +128,14 @@ pano5250_key_event_t pano5250_hid_translate(uint8_t is_122key, uint8_t mods, uin
 
 void pano5250_mouse_init(pano5250_mouse_t *m)
 {
-    m->x          = 640;
-    m->y          = 512;
-    m->row        = 12;
-    m->col        = 40;
-    m->left_click = 0;
-    m->prev_btn   = 0;
+    m->x            = 640;
+    m->y            = 512;
+    m->row          = 12;
+    m->col          = 40;
+    m->left_click   = 0;
+    m->prev_btn     = 0;
+    m->visible      = 0;
+    m->last_move_ms = 0;
 }
 
 static void mouse_apply_xy(pano5250_mouse_t *m, int16_t nx, int16_t ny, uint8_t buttons,
@@ -178,4 +180,22 @@ void pano5250_mouse_set_abs(pano5250_mouse_t *m, uint16_t abs_x, uint16_t abs_y,
                             uint8_t mode_timing, uint8_t mode_132)
 {
     mouse_apply_xy(m, (int16_t)abs_x, (int16_t)abs_y, buttons, mode_timing, mode_132);
+}
+
+void pano5250_mouse_show(pano5250_mouse_t *m, uint32_t now_ms)
+{
+    m->visible      = 1u;
+    m->last_move_ms = now_ms;
+}
+
+void pano5250_mouse_hide(pano5250_mouse_t *m)
+{
+    m->visible = 0u;
+}
+
+void pano5250_mouse_tick(pano5250_mouse_t *m, uint32_t now_ms, uint32_t timeout_ms)
+{
+    if (m->visible && (uint32_t)(now_ms - m->last_move_ms) >= timeout_ms) {
+        m->visible = 0u;
+    }
 }

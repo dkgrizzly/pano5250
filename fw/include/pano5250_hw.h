@@ -15,6 +15,8 @@
 #define DISP_CURSOR(base)   PANO5250_REG32((base) + 0x0004u)
 #define DISP_SPLIT(base)    PANO5250_REG32((base) + 0x0008u)
 #define DISP_STATUS(base)   PANO5250_REG32((base) + 0x000Cu)
+#define DISP_MOUSE(base)    PANO5250_REG32((base) + 0x0010u)
+#define DISP_MOUSE_EN       (1u << 16)
 #define DISP_CELL_RAM(base) ((volatile uint32_t *)(uintptr_t)((base) + 0x4000u))
 
 /* Display CTRL bits */

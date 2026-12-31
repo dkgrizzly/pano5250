@@ -135,11 +135,12 @@ void ds5250_clear_unit(ds5250_t *ds, uint8_t is_132)
     ds->rows        = 24u;
     ds->cols        = 80u;
 #endif
-    ds->cur_row     = 0u;
-    ds->cur_col     = 0u;
-    ds->ic_row      = 0u;
-    ds->ic_col      = 0u;
-    ds->field_count = 0u;
+    ds->cur_row          = 0u;
+    ds->cur_col          = 0u;
+    ds->ic_row           = 0u;
+    ds->ic_col           = 0u;
+    ds->need_default_cur = 1u;
+    ds->field_count      = 0u;
     ds->btn_count   = 0u;
     ds->win_active  = 0u;
     ds->err_active  = 0u;
@@ -188,17 +189,19 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
             uint8_t r = buf[pos++];
             uint8_t c = buf[pos++];
             if (r >= 1u && r <= ds->rows && c >= 1u && c <= ds->cols) {
-                ds->ic_row  = (uint8_t)(r - 1u);
-                ds->ic_col  = (uint8_t)(c - 1u);
-                ds->cur_row = ds->ic_row;
-                ds->cur_col = ds->ic_col;
+                ds->ic_row           = (uint8_t)(r - 1u);
+                ds->ic_col           = (uint8_t)(c - 1u);
+                ds->cur_row          = ds->ic_row;
+                ds->cur_col          = ds->ic_col;
+                ds->need_default_cur = 0u;
             }
         } else if (b == ORD_MC && pos + 2u <= len) {
             uint8_t r = buf[pos++];
             uint8_t c = buf[pos++];
             if (r >= 1u && r <= ds->rows && c >= 1u && c <= ds->cols) {
-                ds->cur_row = (uint8_t)(r - 1u);
-                ds->cur_col = (uint8_t)(c - 1u);
+                ds->cur_row          = (uint8_t)(r - 1u);
+                ds->cur_col          = (uint8_t)(c - 1u);
+                ds->need_default_cur = 0u;
             }
         } else if (b == ORD_RA && pos + 3u <= len) {
             uint8_t tr = buf[pos++];
@@ -251,7 +254,7 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
                 f->ffw       = ffw;
                 f->fcw       = fcw;
                 f->mdt       = (uint8_t)((ffw & 0x0800u) != 0u);
-                f->bypass    = (uint8_t)((ffw & 0x2000u) != 0u);
+                f->bypass    = (uint8_t)((ffw == 0u) || ((ffw & 0x2000u) != 0u));
                 f->non_disp  = (uint8_t)((cur_attr & R_ND) != 0u);
             }
             /* Paint field attribute across its span */
@@ -309,10 +312,68 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
     return len;
 }
 
+static void apply_default_cursor(ds5250_t *ds)
+{
+    uint16_t i;
+    if (!ds->need_default_cur || ds->field_count == 0u) return;
+    for (i = 0u; i < ds->field_count; i++) {
+        const ds5250_field_t *f = &ds->fields[i];
+        if (!f->bypass && f->length > 0u) {
+            ds->ic_row           = (uint8_t)(f->start_pos / ds->cols);
+            ds->ic_col           = (uint8_t)(f->start_pos % ds->cols);
+            ds->cur_row          = ds->ic_row;
+            ds->cur_col          = ds->ic_col;
+            ds->need_default_cur = 0u;
+            return;
+        }
+    }
+}
+
+static void move_field_next(ds5250_t *ds, uint16_t cur_pos)
+{
+    uint16_t i;
+    int first = -1;
+    for (i = 0u; i < ds->field_count; i++) {
+        const ds5250_field_t *f = &ds->fields[i];
+        if (f->bypass || f->length == 0u) continue;
+        if (first < 0) first = (int)i;
+        if (f->start_pos > cur_pos) {
+            ds->cur_row = (uint8_t)(f->start_pos / ds->cols);
+            ds->cur_col = (uint8_t)(f->start_pos % ds->cols);
+            return;
+        }
+    }
+    if (first >= 0) {
+        ds->cur_row = (uint8_t)(ds->fields[first].start_pos / ds->cols);
+        ds->cur_col = (uint8_t)(ds->fields[first].start_pos % ds->cols);
+    }
+}
+
+static void move_field_prev(ds5250_t *ds, uint16_t cur_pos)
+{
+    int i;
+    int last = -1;
+    for (i = (int)ds->field_count - 1; i >= 0; i--) {
+        const ds5250_field_t *f = &ds->fields[i];
+        if (f->bypass || f->length == 0u) continue;
+        if (last < 0) last = i;
+        if (f->start_pos < cur_pos) {
+            ds->cur_row = (uint8_t)(f->start_pos / ds->cols);
+            ds->cur_col = (uint8_t)(f->start_pos % ds->cols);
+            return;
+        }
+    }
+    if (last >= 0) {
+        ds->cur_row = (uint8_t)(ds->fields[last].start_pos / ds->cols);
+        ds->cur_col = (uint8_t)(ds->fields[last].start_pos % ds->cols);
+    }
+}
+
 int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
 {
     uint16_t pos = 0u;
     uint8_t cmd;
+    int ret = 0;
     if (len == 0u) return 0;
 
     while (pos < len) {
@@ -329,7 +390,8 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
                 ds5250_clear_unit(ds, 1u);
                 break;
             case CMD_CLEAR_FMT:
-                ds->field_count = 0u;
+                ds->field_count      = 0u;
+                ds->need_default_cur = 1u;
                 break;
             case CMD_WTD:
                 pos = parse_wtd(ds, buf, len, pos);
@@ -361,7 +423,8 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
             case CMD_WSF:
                 build_query_reply(ds);
                 pos = len;
-                return 1; /* query reply ready */
+                ret = 1; /* query reply ready */
+                break;
             case CMD_READ_INPUT:
             case CMD_READ_MDT:
             case CMD_READ_SCREEN:
@@ -374,7 +437,8 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
                 break;
         }
     }
-    return 0;
+    apply_default_cursor(ds);
+    return ret;
 }
 
 static ds5250_field_t *find_field_at(ds5250_t *ds, uint16_t pos)
@@ -451,8 +515,7 @@ int ds5250_handle_key(ds5250_t *ds, pano5250_key_event_t ev,
                 uint16_t k;
                 for (k = pos; k < end_p; k++) ds->ebcdic[k] = 0x40u;
                 f->mdt = 1u;
-                ds->cur_row = (uint8_t)(end_p / ds->cols);
-                ds->cur_col = (uint8_t)(end_p % ds->cols);
+                move_field_next(ds, f->start_pos);
             }
             return 0;
         }
@@ -460,10 +523,10 @@ int ds5250_handle_key(ds5250_t *ds, pano5250_key_event_t ev,
             if (ds->cur_col > 0u) ds->cur_col--;
             return 0;
         case KEY_ACT_TAB:
-            if (ds->field_count > 0u) {
-                ds->cur_row = (uint8_t)(ds->fields[0].start_pos / ds->cols);
-                ds->cur_col = (uint8_t)(ds->fields[0].start_pos % ds->cols);
-            }
+            move_field_next(ds, pos);
+            return 0;
+        case KEY_ACT_BACKTAB:
+            move_field_prev(ds, pos);
             return 0;
         case KEY_ACT_INSERT:
             ds->insert_mode ^= 1u;

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Pano5250 — VESA display timing generator (640x480@60 / 1280x1024@60 / 1680x1050@60)
+// Pano5250 — VESA display timing generator (640x480 / 1280x960 / 1280x1024 / 1680x1050)
 
 module pano5250_timing #(
-    parameter VGA_640X480 = 0
+    parameter VGA_640X480  = 0,
+    parameter VGA_1280X960 = 0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -35,6 +36,16 @@ module pano5250_timing #(
     localparam [11:0] V1050_SYNC  = 12'd6;
     localparam [11:0] V1050_TOTAL = 12'd1089;
 
+    // 1280x960@60Hz (108.00 MHz pixel clock, +H / +V)
+    localparam [11:0] H960_ACT   = 12'd1280;
+    localparam [11:0] H960_FP    = 12'd96;
+    localparam [11:0] H960_SYNC  = 12'd112;
+    localparam [11:0] H960_TOTAL = 12'd1800;
+    localparam [11:0] V960_ACT   = 12'd960;
+    localparam [11:0] V960_FP    = 12'd1;
+    localparam [11:0] V960_SYNC  = 12'd3;
+    localparam [11:0] V960_TOTAL = 12'd1000;
+
     // 640x480@60Hz (25.00 MHz pixel clock, -H / -V)
     localparam [11:0] H640_ACT   = 12'd640;
     localparam [11:0] H640_FP    = 12'd16;
@@ -47,27 +58,35 @@ module pano5250_timing #(
 
     wire _unused_mode = mode_timing;
 
-    wire [11:0] h_act    = VGA_640X480 ? H640_ACT
-                         : (mode_timing ? H1680_ACT : H1280_ACT);
-    wire [11:0] h_sync_s = VGA_640X480 ? (H640_ACT + H640_FP)
-                         : (mode_timing ? (H1680_ACT + H1680_FP)
-                                        : (H1280_ACT + H1280_FP));
-    wire [11:0] h_sync_e = VGA_640X480 ? (H640_ACT + H640_FP + H640_SYNC)
-                         : (mode_timing ? (H1680_ACT + H1680_FP + H1680_SYNC)
-                                        : (H1280_ACT + H1280_FP + H1280_SYNC));
-    wire [11:0] h_total  = VGA_640X480 ? H640_TOTAL
-                         : (mode_timing ? H1680_TOTAL : H1280_TOTAL);
+    wire [11:0] h_act    = VGA_640X480  ? H640_ACT
+                         : mode_timing  ? H1680_ACT
+                         : VGA_1280X960 ? H960_ACT : H1280_ACT;
+    wire [11:0] h_sync_s = VGA_640X480  ? (H640_ACT + H640_FP)
+                         : mode_timing  ? (H1680_ACT + H1680_FP)
+                         : VGA_1280X960 ? (H960_ACT + H960_FP)
+                                        : (H1280_ACT + H1280_FP);
+    wire [11:0] h_sync_e = VGA_640X480  ? (H640_ACT + H640_FP + H640_SYNC)
+                         : mode_timing  ? (H1680_ACT + H1680_FP + H1680_SYNC)
+                         : VGA_1280X960 ? (H960_ACT + H960_FP + H960_SYNC)
+                                        : (H1280_ACT + H1280_FP + H1280_SYNC);
+    wire [11:0] h_total  = VGA_640X480  ? H640_TOTAL
+                         : mode_timing  ? H1680_TOTAL
+                         : VGA_1280X960 ? H960_TOTAL : H1280_TOTAL;
 
-    wire [11:0] v_act    = VGA_640X480 ? V480_ACT
-                         : (mode_timing ? V1050_ACT : V1024_ACT);
-    wire [11:0] v_sync_s = VGA_640X480 ? (V480_ACT + V480_FP)
-                         : (mode_timing ? (V1050_ACT + V1050_FP)
-                                        : (V1024_ACT + V1024_FP));
-    wire [11:0] v_sync_e = VGA_640X480 ? (V480_ACT + V480_FP + V480_SYNC)
-                         : (mode_timing ? (V1050_ACT + V1050_FP + V1050_SYNC)
-                                        : (V1024_ACT + V1024_FP + V1024_SYNC));
-    wire [11:0] v_total  = VGA_640X480 ? V480_TOTAL
-                         : (mode_timing ? V1050_TOTAL : V1024_TOTAL);
+    wire [11:0] v_act    = VGA_640X480  ? V480_ACT
+                         : mode_timing  ? V1050_ACT
+                         : VGA_1280X960 ? V960_ACT : V1024_ACT;
+    wire [11:0] v_sync_s = VGA_640X480  ? (V480_ACT + V480_FP)
+                         : mode_timing  ? (V1050_ACT + V1050_FP)
+                         : VGA_1280X960 ? (V960_ACT + V960_FP)
+                                        : (V1024_ACT + V1024_FP);
+    wire [11:0] v_sync_e = VGA_640X480  ? (V480_ACT + V480_FP + V480_SYNC)
+                         : mode_timing  ? (V1050_ACT + V1050_FP + V1050_SYNC)
+                         : VGA_1280X960 ? (V960_ACT + V960_FP + V960_SYNC)
+                                        : (V1024_ACT + V1024_FP + V1024_SYNC);
+    wire [11:0] v_total  = VGA_640X480  ? V480_TOTAL
+                         : mode_timing  ? V1050_TOTAL
+                         : VGA_1280X960 ? V960_TOTAL : V1024_TOTAL;
 
     wire h_sync_active = (h_cnt >= h_sync_s) && (h_cnt < h_sync_e);
     wire v_sync_active = (v_cnt >= v_sync_s) && (v_cnt < v_sync_e);

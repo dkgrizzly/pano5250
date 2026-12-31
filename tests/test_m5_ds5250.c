@@ -108,6 +108,32 @@ int main(void)
         check("split bot sess1", (cell_ram[12 * 80] & 0xFFu) == 'X');
     }
 
+    /* 8. Default cursor placement without IC + output-only field skipped + TAB/BACKTAB */
+    {
+        uint8_t no_ic[] = {
+            0x04, 0x40,                               /* Clear Unit 24x80 */
+            0x04, 0x11, 0x20, 0x00,                   /* WTD: unlock kbd, NO IC */
+            0x11, 0x02, 0x05,                         /* SBA (2,5) */
+            0x1D, 0x00, 0x00, 0x20, 0x00, 0x04,       /* output-only? Wait: test bypass bit */
+            0x11, 0x05, 0x10,                         /* SBA (5,16) */
+            0x1D, 0x60, 0x00, 0x20, 0x00, 0x04,       /* bypass field (FFW 0x6000) */
+            0x11, 0x10, 0x12,                         /* SBA (16,18) */
+            0x1D, 0x40, 0x00, 0x24, 0x00, 0x08,       /* input field 1 at (16,19) -> 0-based (15,18) */
+            0x11, 0x12, 0x12,                         /* SBA (18,18) */
+            0x1D, 0x40, 0x00, 0x24, 0x00, 0x08        /* input field 2 at (18,19) -> 0-based (17,18) */
+        };
+        pano5250_key_event_t k;
+        ds5250_process(ds, no_ic, (uint16_t)sizeof(no_ic));
+        check("default cur row (no IC)", ds->cur_row == 15u);
+        check("default cur col (no IC)", ds->cur_col == 18u);
+        k.kind = KEY_ACT_TAB; k.value = 0u;
+        ds5250_handle_key(ds, k, reply, sizeof(reply));
+        check("TAB advances to field 2", ds->cur_row == 17u && ds->cur_col == 18u);
+        k.kind = KEY_ACT_BACKTAB;
+        ds5250_handle_key(ds, k, reply, sizeof(reply));
+        check("BACKTAB returns to field 1", ds->cur_row == 15u && ds->cur_col == 18u);
+    }
+
     printf("Pano5250 M5 5250/ENPTUI/Sessions test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

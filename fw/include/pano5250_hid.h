@@ -56,12 +56,14 @@ typedef struct {
 } pano5250_key_event_t;
 
 typedef struct {
-    int16_t x;
-    int16_t y;
-    uint8_t row;
-    uint8_t col;
-    uint8_t left_click;
-    uint8_t prev_btn;
+    int16_t  x;
+    int16_t  y;
+    uint8_t  row;
+    uint8_t  col;
+    uint8_t  left_click;
+    uint8_t  prev_btn;
+    uint8_t  visible;
+    uint32_t last_move_ms;
 } pano5250_mouse_t;
 
 pano5250_key_event_t pano5250_hid_translate(uint8_t is_122key, uint8_t mods, uint8_t usage);
@@ -71,5 +73,8 @@ void pano5250_mouse_update(pano5250_mouse_t *m, int8_t dx, int8_t dy, uint8_t bu
                            uint8_t mode_timing, uint8_t mode_132);
 void pano5250_mouse_set_abs(pano5250_mouse_t *m, uint16_t abs_x, uint16_t abs_y, uint8_t buttons,
                             uint8_t mode_timing, uint8_t mode_132);
+void pano5250_mouse_show(pano5250_mouse_t *m, uint32_t now_ms);
+void pano5250_mouse_hide(pano5250_mouse_t *m);
+void pano5250_mouse_tick(pano5250_mouse_t *m, uint32_t now_ms, uint32_t timeout_ms);
 
 #endif /* PANO5250_HID_H */

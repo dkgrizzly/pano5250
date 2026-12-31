@@ -51,17 +51,22 @@ G2_PART        := xc6slx150-2-fgg484
 G1_PART        := xc3s1600e-5-fg320
 FW_G2_H1_HEX   := $(BUILD_DIR)/fw_g2_h1.hex
 FW_G2_H2_HEX   := $(BUILD_DIR)/fw_g2_h2.hex
-FW_G1_LIVE_HEX := $(BUILD_DIR)/fw_g1_live.hex
+FW_G1_LIVE_HEX     := $(BUILD_DIR)/fw_g1_live.hex
+FW_G1_LIVE_HI_HEX  := $(BUILD_DIR)/fw_g1_live_hi.hex
+FW_G1_LIVE_ROM_HEX := $(BUILD_DIR)/fw_g1_live_rom.hex
 
 G1_LIVE_FW_SRCS := \
 	fw/boot/start.S \
 	fw/common/libc_mini.c \
+	fw/storage/ptcf_config.c \
+	fw/storage/spi_flash.c \
 	fw/ui/setup_ui.c \
 	fw/ebcdic/codepages.c \
 	fw/input/hid_keymap.c \
 	fw/usb/isp1760_host.c \
 	fw/usb/hid_report.c \
 	fw/net/net_stack.c \
+	fw/net/dhcp_broker.c \
 	fw/ds5250/ds5250.c \
 	fw/tn5250/tn5250.c \
 	fw/app/g1_solstice_live.c
@@ -148,17 +153,28 @@ fw-g2-h2: dirs
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768
 
 fw-g1-live: dirs
-	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -msave-restore -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -flto -msave-restore -msmall-data-limit=0 \
+		-Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
 		-ffunction-sections -fdata-sections -Wl,--gc-sections \
-		-DNET_MAX_SOCKETS=1 -DNET_TCP_RX_BUF=1024 -DDS5250_MAX_ROWS=24 -DDS5250_MAX_COLS=80 \
-		-DTN5250_NO_PRINTER -DTN5250_RX_RECORD_SIZE=1024 \
-		-DDS5250_NO_SAVE_BUF -DDS5250_MAX_FIELDS=32 -DDS5250_MAX_BTNS=8 \
-		-DHID_MAX_REPORTS=2 -DHID_MAX_SLOTS=3 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT -DHID_NO_MOUSE \
-		-Ifw/include -Ifw/usb -T fw/boot/link_48k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
+		-Wl,-u,memcpy -Wl,-u,memset -Wl,-u,memmove -Wl,-u,memcmp \
+		-DNET_MAX_SOCKETS=1 -DNET_TCP_RX_BUF=512 -DDS5250_MAX_ROWS=24 -DDS5250_MAX_COLS=80 \
+		-DTN5250_NO_PRINTER -DTN5250_RX_RECORD_SIZE=1024 -DTN5250_TX_BUF_SIZE=512 \
+		-DDS5250_NO_SAVE_BUF -DDS5250_MAX_FIELDS=16 -DDS5250_MAX_BTNS=4 \
+		-DSETUP_UI_MMIO_ONLY -DISP_CFG_BUF_BYTES=256 \
+		-DHID_MAX_REPORTS=2 -DHID_MAX_SLOTS=2 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT \
+		-Ifw/include -Ifw/usb -T fw/boot/link_g1_60k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
 	riscv64-unknown-elf-size $(BUILD_DIR)/fw_g1_live.elf
-	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live.bin
-	@ls -lh $(BUILD_DIR)/fw_g1_live.bin
-	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HEX) --words 8192
+	$(RV_OBJCPY) -O binary -j .text -j .data $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live.bin
+	$(RV_OBJCPY) -O binary -j .rodata $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live_rom.bin
+	@ls -lh $(BUILD_DIR)/fw_g1_live.bin $(BUILD_DIR)/fw_g1_live_rom.bin
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HEX) --words 8192 --slice
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HI_HEX) --skip-words 8192 --words 4096 --slice
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live_rom.bin -o $(FW_G1_LIVE_ROM_HEX) --words 1024
+
+test-dhcp-broker: dirs
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include \
+		fw/net/net_stack.c fw/net/dhcp_broker.c tests/test_dhcp_broker.c -o $(BUILD_DIR)/test_dhcp_broker
+	$(BUILD_DIR)/test_dhcp_broker
 
 test-g1-usb-rtl: dirs
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_g1_usb.vvp rtl/periph/pano5250_isp1760_bridge.v sim/tb_pano5250_g1_usb.v
@@ -247,7 +263,7 @@ test-m3: dirs
 test-m2: $(FONT_HEX)
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m2.vvp rtl/audio/pano5250_audio.v sim/tb_pano5250_m2.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m2.vvp
-	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/ui/setup_ui.c tests/test_m2_setup_ui.c -o $(BUILD_DIR)/test_m2_setup_ui
+	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include fw/storage/ptcf_config.c fw/ui/setup_ui.c tests/test_m2_setup_ui.c -o $(BUILD_DIR)/test_m2_setup_ui
 	$(BUILD_DIR)/test_m2_setup_ui
 	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -Ifw/include -c fw/ui/setup_ui.c -o $(BUILD_DIR)/setup_ui.o
 
@@ -296,7 +312,7 @@ yosys-g1: $(FONT_HEX) fw-g1-live
 	@mkdir -p $(BUILD_DIR)/ise_g1
 	$(YOSYS) -q -l $(BUILD_DIR)/ise_g1/yosys_g1.log -p "\
 		read_verilog $(G1_RTL); \
-		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G1_LIVE_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G1_LIVE_HEX)\" -set BOOT_HI_HEX \"$(CURDIR)/$(FW_G1_LIVE_HI_HEX)\" -set BOOT_ROM_HEX \"$(CURDIR)/$(FW_G1_LIVE_ROM_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
 		synth_xilinx -family xc3se -ise -flatten -nowidelut -top pano5250_g1_top; \
 		delete t:\$$scopeinfo; \
 		stat; \
@@ -311,12 +327,12 @@ ise-g1:
 	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
 	cd $(BUILD_DIR)/ise_g1 && \
 	ngdbuild -aul -p $(G1_PART) -uc ../../constraints/pano_g1.ucf pano5250_g1.edif pano5250_g1.ngd && \
-	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 1 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
-	par -ol high -xe n -w pano5250_g1_map.ncd pano5250_g1.ncd pano5250_g1.pcf && \
+	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 2 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
+	par -ol high -xe n -t 2 -w pano5250_g1_map.ncd pano5250_g1.ncd pano5250_g1.pcf && \
 	$(PYTHON) ../../tools/g1_route_patch.py pano5250_g1.ncd pano5250_g1.pcf pano5250_g1.ncd && \
 	trce -v 3 -s 5 -n 5 -fastpaths pano5250_g1.ncd pano5250_g1.pcf -o pano5250_g1.twr && \
-	bitgen -w -g Binary:Yes -g StartupClk:Cclk -g UnusedPin:Pullnone pano5250_g1.ncd pano5250_g1.bit pano5250_g1.pcf && \
-	bitgen -w -g Binary:Yes -g StartupClk:JtagClk -g UnusedPin:Pullnone pano5250_g1.ncd pano5250_g1_jtag.bit pano5250_g1.pcf
+	bitgen -w -g Binary:Yes -g StartupClk:Cclk pano5250_g1.ncd pano5250_g1.bit pano5250_g1.pcf && \
+	bitgen -w -g Binary:Yes -g StartupClk:JtagClk pano5250_g1.ncd pano5250_g1_jtag.bit pano5250_g1.pcf
 	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/ise_g1/pano5250_g1.twr | head -n 5 || true
 
 bit-g1: yosys-g1 ise-g1
@@ -338,7 +354,7 @@ synth-g1: $(FONT_HEX) fw-g1-live
 	@mkdir -p $(BUILD_DIR)/synth
 	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_g1_xc3s.log -p "\
 		read_verilog $(G1_RTL); \
-		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G1_LIVE_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G1_LIVE_HEX)\" -set BOOT_HI_HEX \"$(CURDIR)/$(FW_G1_LIVE_HI_HEX)\" -set BOOT_ROM_HEX \"$(CURDIR)/$(FW_G1_LIVE_ROM_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
 		synth_xilinx -family xc3se -ise -flatten -nowidelut -top pano5250_g1_top; \
 		stat"
 	@echo "=== Yosys xc3se (pano5250_g1_top: G1 XC3S1600E) Summary ==="

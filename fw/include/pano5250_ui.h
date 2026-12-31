@@ -5,6 +5,7 @@
 #define PANO5250_UI_H
 
 #include <stdint.h>
+#include "pano5250_ptcf.h"
 
 #define SETUP_ROWS 25
 #define SETUP_COLS 80
@@ -27,6 +28,7 @@ typedef enum {
     SETUP_KEY_RIGHT,
     SETUP_KEY_ENTER,
     SETUP_KEY_ESC,
+    SETUP_KEY_BACKSPACE,
     SETUP_KEY_F3_EXIT,
     SETUP_KEY_F10_SAVE
 } setup_key_t;
@@ -38,20 +40,42 @@ typedef struct {
     uint8_t      save_req;
     uint8_t      exit_req;
 
+    /* Inline IP/port text editing state */
+    uint8_t      edit_active;
+    uint8_t      edit_len;
+    char         edit_buf[20];
+    uint8_t      status_kind; /* 0=none, 1=saved, 2=flash err, 3=invalid input */
+
     /* Display options */
     uint8_t      palette;     /* 0=7-color, 1=green, 2=amber, 3=white */
     uint8_t      scanlines;   /* 0/1 */
     uint8_t      mode_132;    /* 0/1 */
     uint8_t      cursor_blk;  /* 0=underline, 1=block */
     uint8_t      keyclick;    /* 0/1 */
+    uint8_t      debug_oia;   /* 0=3488 InfoWindow II OIA, 1=debug telemetry */
 
     /* Keyboard & codepage */
     uint8_t      kbd_122;     /* 0=104-key, 1=122-key */
     uint8_t      codepage_idx;/* 0..6 */
 
-    /* Network options */
+    /* Network options (static editable, live shown when DHCP active) */
     uint8_t      dhcp;        /* 0/1 */
     uint8_t      transport;   /* 0=TN5250E, 1=TN5250S, 2=DLSw, 3=Raw LLC2 */
+    uint8_t      static_ip[4];
+    uint8_t      netmask[4];
+    uint8_t      gateway[4];
+    uint8_t      dns_ip[4];
+    uint8_t      live_ip[4];
+    uint8_t      live_mask[4];
+    uint8_t      live_gw[4];
+    uint8_t      live_dns[4];
+
+    /* Session host target (fallback when DHCP Option 224 absent or static) */
+    uint8_t      host_ip[4];
+    uint16_t     host_port;
+    uint8_t      broker_active;
+    uint8_t      broker_ip[4];
+    uint16_t     broker_port;
 
     /* SNA/DLSw options */
     uint8_t      pu_type;     /* 0=PU2.0 (XID0), 1=PU2.1 (XID3) */
@@ -64,7 +88,10 @@ typedef struct {
 } setup_ui_t;
 
 void setup_ui_init(setup_ui_t *ui);
+void setup_ui_sync_from_ptcf(setup_ui_t *ui, const ptcf_config_t *cfg);
+void setup_ui_sync_to_ptcf(const setup_ui_t *ui, ptcf_config_t *cfg);
 void setup_ui_handle_key(setup_ui_t *ui, setup_key_t key);
+void setup_ui_handle_char(setup_ui_t *ui, char ch);
 void setup_ui_render(const setup_ui_t *ui, uint16_t cells[SETUP_ROWS * SETUP_COLS]);
 void setup_ui_render_mmio(const setup_ui_t *ui, volatile uint32_t *mmio_cells);
 

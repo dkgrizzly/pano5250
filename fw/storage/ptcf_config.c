@@ -30,14 +30,24 @@ void ptcf_set_defaults(ptcf_config_t *cfg)
     cfg->mac_addr[2] = 0x50u;
     cfg->mac_addr[3] = 0x00u;
     cfg->mac_addr[4] = 0x00u;
-    cfg->mac_addr[5] = 0x01u;
-    cfg->use_dhcp   = 1u;
-    cfg->keyclick   = 1u;
+    cfg->mac_addr[5] = 0xF6u;
+    cfg->use_dhcp    = 1u;
+    cfg->static_ip[0] = 10u; cfg->static_ip[1] = 25u; cfg->static_ip[2] = 50u; cfg->static_ip[3] = 246u;
+    cfg->netmask[0]   = 255u; cfg->netmask[1] = 255u; cfg->netmask[2] = 252u; cfg->netmask[3] = 0u;
+    cfg->gateway[0]   = 10u; cfg->gateway[1] = 25u; cfg->gateway[2] = 48u; cfg->gateway[3] = 1u;
+    cfg->dns_ip[0]    = 10u; cfg->dns_ip[1] = 25u; cfg->dns_ip[2] = 48u; cfg->dns_ip[3] = 1u;
+    cfg->keyclick     = 1u;
+    cfg->debug_oia    = 0u;
+    cfg->cursor_blk   = 0u;
 
     for (i = 0; i < PTCF_MAX_PROFILES; i++) {
         cfg->profiles[i].local_sap       = 0x04u;
         cfg->profiles[i].remote_sap      = 0x04u;
-        cfg->profiles[i].host_port       = 23u;
+        cfg->profiles[i].host_ip[0]      = 10u;
+        cfg->profiles[i].host_ip[1]      = 25u;
+        cfg->profiles[i].host_ip[2]      = 48u;
+        cfg->profiles[i].host_ip[3]      = 233u;
+        cfg->profiles[i].host_port       = 2333u;
         cfg->profiles[i].max_btu         = 1033u;
         cfg->profiles[i].pu_type         = 1u; /* PU 2.1 */
         cfg->profiles[i].active_initiate = 1u;
@@ -46,7 +56,7 @@ void ptcf_set_defaults(ptcf_config_t *cfg)
         cfg->profiles[i].print_port      = 515u;
     }
     cfg->profiles[0].enabled = 1u;
-    memcpy(cfg->profiles[0].devname, "QPADEV0001", 11);
+    memcpy(cfg->profiles[0].devname, "CON00", 6);
     memcpy(cfg->profiles[0].cp_name, "PANO5250", 9);
 }
 

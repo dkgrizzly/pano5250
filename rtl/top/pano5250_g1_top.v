@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Pano5250 — Single-head top-level wrapper for Pano Logic G1 (XC3S1600E-5FGG320C)
 //
-// Target profile (32 / 36 BRAMs on XC3S1600E):
-//   - Single-head VGA 1280x1024@60Hz (NUM_HEADS = 1, VGA_640X480 = 0, TI THS8135)
+// Target profile (36 / 36 BRAMs on XC3S1600E):
+//   - Single-head VGA 1280x960@60Hz (NUM_HEADS = 1, VGA_1280X960 = 1, TI THS8135)
 //   - IDT ICS307M-02LF pixel clock synthesizer (24.000 MHz -> 108.000 MHz)
 //   - 10/100 MII Ethernet + MDIO (USE_GMII_ETH = 1, Micrel KSZ8721BL)
 //   - Software TLS fallback (ENABLE_CRYPTO = 0)
-//   - 48 KB split BRAM SRAM (32 KB lower bank + 16 KB upper bank)
+//   - 56 KB split BRAM SRAM (32 KB + 16 KB + 8 KB) + 4 KB .rodata ROM
 
 module pano5250_g1_top #(
-    parameter BOOT_HEX = "build/fw_g1_live.hex",
-    parameter FONT_HEX = "build/font_8x16.hex"
+    parameter BOOT_HEX     = "build/fw_g1_live.hex",
+    parameter BOOT_HI_HEX  = "build/fw_g1_live_hi.hex",
+    parameter BOOT_ROM_HEX = "build/fw_g1_live_rom.hex",
+    parameter FONT_HEX     = "build/font_8x16.hex"
 ) (
     input  wire        osc_clk,
     input  wire        button,      // active high on G1 (0 = idle, 1 = pressed)
@@ -189,18 +191,26 @@ module pano5250_g1_top #(
     wire [7:0] ulpi_data_o_nc;
 
     pano5250_soc #(
-        .BOOT_HEX      (BOOT_HEX),
-        .FONT_HEX      (FONT_HEX),
-        .SRAM_WORDS    (8192),
-        .SRAM_AW       (13),
-        .SRAM_HI_WORDS (4096),
-        .SRAM_HI_AW    (12),
+        .BOOT_HEX        (BOOT_HEX),
+        .BOOT_HI_HEX     (BOOT_HI_HEX),
+        .BOOT_ROM_HEX    (BOOT_ROM_HEX),
+        .FONT_HEX        (FONT_HEX),
+        .SRAM_WORDS      (8192),
+        .SRAM_AW         (13),
+        .SRAM_HI_WORDS   (4096),
+        .SRAM_HI_AW      (12),
+        .SRAM_TOP_WORDS  (2048),
+        .SRAM_TOP_AW     (11),
+        .ROM_EX_WORDS    (1024),
+        .ROM_EX_AW       (10),
+        .CELL_AW         (11),
         .NUM_HEADS       (1),
         .ENABLE_CRYPTO   (0),
         .USE_GMII_ETH    (1),
         .USE_ULPI_USB    (0),
         .USE_ISP1760_USB (1),
         .VGA_640X480     (0),
+        .VGA_1280X960    (1),
         .UART_DIV        (16'd217),
         .AUDIO_DIV       (16'd8)
     ) u_soc (

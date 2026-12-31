@@ -58,6 +58,7 @@ typedef struct {
     uint8_t        cur_col;
     uint8_t        ic_row;
     uint8_t        ic_col;
+    uint8_t        need_default_cur;
     uint8_t        err_line[80];
     uint8_t        err_active;
     uint8_t        kbd_locked;

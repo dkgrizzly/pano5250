@@ -38,8 +38,11 @@
 #define EPT_CTRL           0u
 #define EPT_INT            3u
 
+#ifndef ISP_CFG_BUF_BYTES
+#define ISP_CFG_BUF_BYTES 512
+#endif
 static isp_usb_log_fn_t g_log = 0;
-static uint8_t g_cfg_buf[512];
+static uint8_t g_cfg_buf[ISP_CFG_BUF_BYTES];
 static uint8_t g_int_err_log = 0u;
 static uint8_t g_int_ok_log = 0u;
 

@@ -71,13 +71,17 @@ void tn5250_init(tn5250_client_t *c, ds5250_t *ds, scs_printer_t *pr,
     else strncpy(c->term_type, c->is_printer ? "IBM-3812-1" : "IBM-3477-FC", sizeof(c->term_type) - 1u);
 }
 
+#ifndef TN5250_TX_BUF_SIZE
+#define TN5250_TX_BUF_SIZE 1050
+#endif
+
 int tn5250_send_gds(tn5250_client_t *c, uint8_t opcode,
                     const uint8_t *payload, uint16_t pay_len)
 {
-    uint8_t pkt[1050];
+    uint8_t pkt[TN5250_TX_BUF_SIZE];
     uint16_t rec_len = (uint16_t)(10u + pay_len);
     uint16_t p = 0u, i;
-    if (!c->tx_fn || rec_len > 1000u) return -1;
+    if (!c->tx_fn || rec_len > (uint16_t)(TN5250_TX_BUF_SIZE - 50u)) return -1;
 
     /* 10-byte TN5250E GDS header */
     pkt[p++] = (uint8_t)(rec_len >> 8);
