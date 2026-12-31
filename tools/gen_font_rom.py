@@ -8,11 +8,65 @@ Ranges:
   0x80-0x9F  Box-drawing, ENPTUI window borders, scrollbars, and block elements
   0xA0-0xBF  Operator Information Area (OIA) status glyphs and symbols
   0xC0-0xFF  Common Latin-1 / European accented characters (CP037/273/285/297/500/1140/1148)
+
+If an external IBM 5291 character generator EPROM image (4096 bytes) is present
+at ~/5291_U9_7362987_2732.bin (or specified via --rom5291 / PANO5250_5291_ROM),
+its ASCII and matching European glyphs overlay the clean-room base table.
 """
 
 import argparse
 import os
 import sys
+
+DEFAULT_ROM_5291 = os.path.expanduser("~/5291_U9_7362987_2732.bin")
+ROM_5291_SIZE = 4096
+
+# Destination Pano5250 glyph index -> source IBM 5291 (U9 7362987) ROM index
+ROM_5291_MAP = {
+    # Printable ASCII (0x20-0x7E)
+    ord(" "): 0x40, ord("!"): 0x4F, ord('"'): 0x7F, ord("#"): 0x7B,
+    ord("$"): 0x5B, ord("%"): 0x6C, ord("&"): 0x50, ord("'"): 0x7D,
+    ord("("): 0x4D, ord(")"): 0x5D, ord("*"): 0x5C, ord("+"): 0x4E,
+    ord(","): 0x6B, ord("-"): 0x60, ord("."): 0x4B, ord("/"): 0x61,
+    ord(":"): 0x7A, ord(";"): 0x5E, ord("<"): 0x4C, ord("="): 0x7E,
+    ord(">"): 0x6E, ord("?"): 0x6F, ord("@"): 0x7C,
+    ord("["): 0x4A, ord("\\"): 0x21, ord("]"): 0x5A, ord("^"): 0x1A,
+    ord("_"): 0x6D, ord("`"): 0x1D,
+    ord("{"): 0x00, ord("|"): 0x3B, ord("}"): 0x10, ord("~"): 0x0E,
+    # Extended European glyphs present in 7362987
+    0xC0: 0x31,  # Pound sign
+    0xC2: 0x30,  # Cent sign
+    0xC3: 0x5F,  # Logical NOT sign
+    0xC9: 0x36,  # e-acute
+    0xCA: 0x34,  # e-grave
+    0xCB: 0x1F,  # c-cedilla
+    0xCC: 0x3A,  # n-tilde
+    0xCD: 0x33,  # a-grave
+}
+for _i in range(10):
+    ROM_5291_MAP[ord("0") + _i] = 0x70 + _i
+for _i in range(9):
+    ROM_5291_MAP[ord("A") + _i] = 0x41 + _i
+    ROM_5291_MAP[ord("a") + _i] = 0x01 + _i
+    ROM_5291_MAP[ord("J") + _i] = 0x51 + _i
+    ROM_5291_MAP[ord("j") + _i] = 0x11 + _i
+for _i in range(8):
+    ROM_5291_MAP[ord("S") + _i] = 0x62 + _i
+    ROM_5291_MAP[ord("s") + _i] = 0x22 + _i
+
+
+def overlay_5291_rom(font, rom_path):
+    """Overlay raw 8-bit IBM 5291 character generator glyphs onto the clean-room font."""
+    with open(rom_path, "rb") as f:
+        data = f.read()
+    if len(data) != ROM_5291_SIZE:
+        raise ValueError(
+            f"Expected {ROM_5291_SIZE} bytes in {rom_path}, got {len(data)}"
+        )
+    for dst_idx, src_idx in ROM_5291_MAP.items():
+        base = src_idx * 16
+        font[dst_idx] = list(data[base : base + 16])
+    return len(ROM_5291_MAP)
 
 def rows(*lines):
     """Convert 16 strings of 8 '#' / '.' chars into a list of 16 bytes."""
@@ -576,10 +630,33 @@ def build_font():
     return font
 
 
+def resolve_rom5291_path(cli_arg):
+    """Determine optional IBM 5291 ROM path and whether it is required."""
+    if cli_arg is not None:
+        if cli_arg.lower() == "none":
+            return None, False
+        return os.path.expanduser(cli_arg), True
+
+    env_val = os.environ.get("PANO5250_5291_ROM")
+    if env_val is not None:
+        if env_val == "" or env_val.lower() == "none":
+            return None, False
+        return os.path.expanduser(env_val), True
+
+    if os.path.isfile(DEFAULT_ROM_5291):
+        return DEFAULT_ROM_5291, True
+    return None, False
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate Pano5250 8x16 font ROM hex file.")
     parser.add_argument(
         "-o", "--output", default="build/font_8x16.hex", help="Output hex file path"
+    )
+    parser.add_argument(
+        "--rom5291",
+        default=None,
+        help="Path to 4096-byte IBM 5291 U9 EPROM image, or 'none' to disable",
     )
     args = parser.parse_args()
 
@@ -587,6 +664,21 @@ def main():
     if len(font) != 256 or any(len(g) != 16 for g in font):
         print("ERROR: invalid font table dimensions", file=sys.stderr)
         return 1
+
+    rom_path, required = resolve_rom5291_path(args.rom5291)
+    source_desc = "clean-room built-in"
+    if rom_path is not None:
+        if not os.path.isfile(rom_path):
+            if required:
+                print(f"ERROR: 5291 ROM not found: {rom_path}", file=sys.stderr)
+                return 1
+        else:
+            try:
+                count = overlay_5291_rom(font, rom_path)
+            except (OSError, ValueError) as exc:
+                print(f"ERROR: failed to load 5291 ROM: {exc}", file=sys.stderr)
+                return 1
+            source_desc = f"IBM 5291 ROM: {rom_path}, {count} glyphs"
 
     out_dir = os.path.dirname(args.output)
     if out_dir:
@@ -597,7 +689,7 @@ def main():
             for row_byte in glyph:
                 f.write(f"{row_byte & 0xFF:02x}\n")
 
-    print(f"Wrote {args.output}: 256 glyphs x 16 rows = 4096 bytes")
+    print(f"Wrote {args.output}: 256 glyphs x 16 rows = 4096 bytes ({source_desc})")
     return 0
 
 

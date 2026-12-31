@@ -24,6 +24,10 @@ build/
 _xmsgs/
 xlnx_auto_0_xdb/
 
+# External character generator ROM dumps (never commit)
+*.rom
+*5291*7362987*
+
 # Python caches
 __pycache__/
 .pytest_cache/

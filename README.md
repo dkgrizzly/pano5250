@@ -44,6 +44,7 @@ You can set XID Format 0 or XID Format 3, `IDBLK`, `IDNUM`, MAC addresses, SAP v
 - **Printers**: `IBM-3812-1` and SCS output to network LPR (TCP port 515) or raw TCP port 9100.
 - **Audio**: Alarm bell and IBM keyclick sounds through the WM8750 audio codec.
 - **Setup screen**: IBM 3488 style text menus that apply display settings live and save configuration data in SPI flash.
+- **Character generator font**: Uses `~/5291_U9_7362987_2732.bin` automatically when present on the build host, or the built-in clean-room font otherwise. Pass `FONT_ROM_5291=none` to `make` to force the clean-room font. The ROM file is ignored by Git and is never committed.
 
 ## Directory Structure
 

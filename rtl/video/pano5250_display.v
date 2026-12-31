@@ -250,6 +250,7 @@ module pano5250_display #(
     );
 
     reg [7:0] s2_attr;
+    reg       s2_box_glyph;
     reg [3:0] s2_sub_x;
     reg [4:0] s2_sub_y;
     reg [4:0] s2_row;
@@ -261,25 +262,28 @@ module pano5250_display #(
 
     always @(posedge pix_clk) begin
         if (rst) begin
-            s2_attr    <= 8'd0;
-            s2_sub_x   <= 4'd0;
-            s2_sub_y   <= 5'd0;
-            s2_row     <= 5'd0;
-            s2_col     <= 8'd0;
-            s2_in_grid <= 1'b0;
-            s2_hsync   <= 1'b0;
-            s2_vsync   <= 1'b0;
-            s2_de      <= 1'b0;
+            s2_attr      <= 8'd0;
+            s2_box_glyph <= 1'b0;
+            s2_sub_x     <= 4'd0;
+            s2_sub_y     <= 5'd0;
+            s2_row       <= 5'd0;
+            s2_col       <= 8'd0;
+            s2_in_grid   <= 1'b0;
+            s2_hsync     <= 1'b0;
+            s2_vsync     <= 1'b0;
+            s2_de        <= 1'b0;
         end else begin
-            s2_attr    <= cell_rd_data[15:8];
-            s2_sub_x   <= s1_sub_x;
-            s2_sub_y   <= s1_sub_y;
-            s2_row     <= s1_row;
-            s2_col     <= s1_col;
-            s2_in_grid <= s1_in_grid;
-            s2_hsync   <= s1_hsync;
-            s2_vsync   <= s1_vsync;
-            s2_de      <= s1_de;
+            s2_attr      <= cell_rd_data[15:8];
+            s2_box_glyph <= (cell_rd_data[7:4] == 4'h8)
+                         || ((cell_rd_data[7:3] == 5'b10010) && (cell_rd_data[2:0] <= 3'd5));
+            s2_sub_x     <= s1_sub_x;
+            s2_sub_y     <= s1_sub_y;
+            s2_row       <= s1_row;
+            s2_col       <= s1_col;
+            s2_in_grid   <= s1_in_grid;
+            s2_hsync     <= s1_hsync;
+            s2_vsync     <= s1_vsync;
+            s2_de        <= s1_de;
         end
     end
 
@@ -293,9 +297,12 @@ module pano5250_display #(
     wire       attr_cs    = s2_attr[6];
     wire       attr_nd    = s2_attr[7];
 
+    wire [2:0] s2_sub_x_14  = s2_sub_x[3:1] + {2'b00, s2_sub_x[0]};
+    wire       s2_80_gap    = !VGA_640X480 && !mode_132 && !s2_box_glyph && (s2_sub_x >= 4'd14);
     wire [2:0] font_bit_sel = (VGA_640X480 || mode_132) ? (3'd7 - s2_sub_x[2:0])
-                                                      : (3'd7 - s2_sub_x[3:1]);
-    wire       glyph_px = (!VGA_640X480 && mode_132 && (s2_sub_x == 4'd8))
+                            : s2_box_glyph              ? (3'd7 - s2_sub_x[3:1])
+                                                        : (3'd7 - s2_sub_x_14);
+    wire       glyph_px = ((!VGA_640X480 && mode_132 && (s2_sub_x == 4'd8)) || s2_80_gap)
                         ? 1'b0
                         : s2_glyph_bits[font_bit_sel];
 
