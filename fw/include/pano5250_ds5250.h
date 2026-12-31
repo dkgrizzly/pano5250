@@ -8,8 +8,12 @@
 #include "pano5250_ebcdic.h"
 #include "pano5250_hid.h"
 
+#ifndef DS5250_MAX_ROWS
 #define DS5250_MAX_ROWS   27
+#endif
+#ifndef DS5250_MAX_COLS
 #define DS5250_MAX_COLS   132
+#endif
 #define DS5250_MAX_CELLS  (DS5250_MAX_ROWS * DS5250_MAX_COLS)
 #define DS5250_MAX_FIELDS 64
 #define DS5250_MAX_BTNS   16

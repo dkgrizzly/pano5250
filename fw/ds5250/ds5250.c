@@ -125,9 +125,16 @@ static void build_query_reply(ds5250_t *ds)
 void ds5250_clear_unit(ds5250_t *ds, uint8_t is_132)
 {
     uint16_t i;
+#if (DS5250_MAX_ROWS >= 27) && (DS5250_MAX_COLS >= 132)
     ds->mode_132    = is_132 ? 1u : 0u;
     ds->rows        = is_132 ? 27u : 24u;
     ds->cols        = is_132 ? 132u : 80u;
+#else
+    (void)is_132;
+    ds->mode_132    = 0u;
+    ds->rows        = 24u;
+    ds->cols        = 80u;
+#endif
     ds->cur_row     = 0u;
     ds->cur_col     = 0u;
     ds->ic_row      = 0u;

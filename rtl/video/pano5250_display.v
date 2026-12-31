@@ -12,7 +12,8 @@
 // Pipeline latency from internal timing generator to RGB/sync outputs: 4 cycles.
 
 module pano5250_display #(
-    parameter FONT_HEX = "build/font_8x16.hex"
+    parameter FONT_HEX    = "build/font_8x16.hex",
+    parameter VGA_640X480 = 0
 ) (
     input  wire        pix_clk,
     input  wire        rst,
@@ -58,7 +59,9 @@ module pano5250_display #(
     wire        vsync_raw;
     wire        de_raw;
 
-    pano5250_timing u_timing (
+    pano5250_timing #(
+        .VGA_640X480 (VGA_640X480)
+    ) u_timing (
         .clk         (pix_clk),
         .rst         (rst),
         .mode_timing (mode_timing),
@@ -91,19 +94,24 @@ module pano5250_display #(
     // ------------------------------------------------------------------
     // 2. Grid geometry (division-free counters)
     // ------------------------------------------------------------------
-    wire [11:0] h_act  = mode_timing ? 12'd1680 : 12'd1280;
-    wire [11:0] x_off  = mode_132 ? (mode_timing ? 12'd246 : 12'd46)
-                                  : (mode_timing ? 12'd200 : 12'd0);
-    wire [11:0] y_off  = mode_132 ? (mode_timing ? 12'd77  : 12'd64)
-                                  : (mode_timing ? 12'd125 : 12'd112);
-    wire [11:0] grid_w = mode_132 ? 12'd1188 : 12'd1280;
-    wire [11:0] grid_h = mode_132 ? 12'd896  : 12'd800;
+    wire [11:0] h_act      = VGA_640X480 ? 12'd640 : (mode_timing ? 12'd1680 : 12'd1280);
+    wire [11:0] x_off      = VGA_640X480 ? 12'd0
+                           : (mode_132 ? (mode_timing ? 12'd246 : 12'd46)
+                                       : (mode_timing ? 12'd200 : 12'd0));
+    wire [11:0] y_off      = VGA_640X480 ? 12'd40
+                           : (mode_132 ? (mode_timing ? 12'd77  : 12'd64)
+                                       : (mode_timing ? 12'd125 : 12'd112));
+    wire [11:0] grid_w     = VGA_640X480 ? 12'd640 : (mode_132 ? 12'd1188 : 12'd1280);
+    wire [11:0] grid_h     = VGA_640X480 ? 12'd400 : (mode_132 ? 12'd896  : 12'd800);
 
-    wire [3:0]  sub_x_max = mode_132 ? 4'd8  : 4'd15;
-    wire [11:0] row_stride = mode_132 ? 12'd132 : 12'd80;
-    wire [4:0]  oia_row = mode_132 ? 5'd27 : 5'd24;
+    wire [3:0]  sub_x_max  = (VGA_640X480 || mode_132) ? ((VGA_640X480) ? 4'd7 : 4'd8) : 4'd15;
+    wire [4:0]  sub_y_max  = VGA_640X480 ? 5'd15 : 5'd31;
+    wire [11:0] row_stride = VGA_640X480 ? 12'd80 : (mode_132 ? 12'd132 : 12'd80);
+    wire [4:0]  oia_row    = VGA_640X480 ? 5'd24  : (mode_132 ? 5'd27 : 5'd24);
 
+    /* verilator lint_off UNSIGNED */
     wire h_in_grid = (h_cnt >= x_off) && (h_cnt < (x_off + grid_w));
+    /* verilator lint_on UNSIGNED */
     wire v_in_grid = (v_cnt >= y_off) && (v_cnt < (y_off + grid_h));
     wire s0_in_grid = h_in_grid && v_in_grid;
 
@@ -130,15 +138,16 @@ module pano5250_display #(
     //       So register `h_cnt_d1`? Even simpler: feed `de_next`, `hsync_next`, `vsync_next`
     //       computed from `h_cnt`/`v_cnt` directly into Stage 1! That guarantees exact
     //       pixel-0 alignment with `h_cnt == 0` and `x_off == 0`.
-    wire [11:0] h_sync_s = mode_timing ? 12'd1784 : 12'd1328;
-    wire [11:0] h_sync_e = mode_timing ? 12'd1960 : 12'd1440;
-    wire [11:0] v_act    = mode_timing ? 12'd1050 : 12'd1024;
-    wire [11:0] v_sync_s = mode_timing ? 12'd1053 : 12'd1025;
-    wire [11:0] v_sync_e = mode_timing ? 12'd1059 : 12'd1028;
+    wire [11:0] h_sync_s = VGA_640X480 ? 12'd656 : (mode_timing ? 12'd1784 : 12'd1328);
+    wire [11:0] h_sync_e = VGA_640X480 ? 12'd752 : (mode_timing ? 12'd1960 : 12'd1440);
+    wire [11:0] v_act    = VGA_640X480 ? 12'd480 : (mode_timing ? 12'd1050 : 12'd1024);
+    wire [11:0] v_sync_s = VGA_640X480 ? 12'd490 : (mode_timing ? 12'd1053 : 12'd1025);
+    wire [11:0] v_sync_e = VGA_640X480 ? 12'd492 : (mode_timing ? 12'd1059 : 12'd1028);
 
-    wire hsync_s0 = mode_timing ? ~((h_cnt >= h_sync_s) && (h_cnt < h_sync_e))
-                                :  ((h_cnt >= h_sync_s) && (h_cnt < h_sync_e));
-    wire vsync_s0 = (v_cnt >= v_sync_s) && (v_cnt < v_sync_e);
+    wire hsync_s0 = (VGA_640X480 || mode_timing) ? ~((h_cnt >= h_sync_s) && (h_cnt < h_sync_e))
+                                                 :  ((h_cnt >= h_sync_s) && (h_cnt < h_sync_e));
+    wire vsync_s0 = VGA_640X480 ? ~((v_cnt >= v_sync_s) && (v_cnt < v_sync_e))
+                                :  ((v_cnt >= v_sync_s) && (v_cnt < v_sync_e));
     wire de_s0    = (h_cnt < h_act) && (v_cnt < v_act);
 
     // Silence unused timing raw sync/de warnings cleanly (we align directly to h_cnt/v_cnt)
@@ -169,7 +178,7 @@ module pano5250_display #(
                 row      <= 5'd0;
                 row_base <= 12'd0;
             end else if (h_cnt == h_act) begin
-                if (sub_y == 5'd31) begin
+                if (sub_y == sub_y_max) begin
                     sub_y    <= 5'd0;
                     row      <= row + 5'd1;
                     row_base <= row_base + row_stride;
@@ -236,7 +245,7 @@ module pano5250_display #(
     ) u_font_rom (
         .clk        (pix_clk),
         .glyph_idx  (cell_rd_data[7:0]),
-        .glyph_row  (s1_sub_y[4:1]),
+        .glyph_row  (VGA_640X480 ? s1_sub_y[3:0] : s1_sub_y[4:1]),
         .glyph_bits (s2_glyph_bits)
     );
 
@@ -284,13 +293,13 @@ module pano5250_display #(
     wire       attr_cs    = s2_attr[6];
     wire       attr_nd    = s2_attr[7];
 
-    wire [2:0] font_bit_sel = mode_132 ? (3'd7 - s2_sub_x[2:0])
-                                       : (3'd7 - s2_sub_x[3:1]);
-    wire       glyph_px = (mode_132 && (s2_sub_x == 4'd8))
+    wire [2:0] font_bit_sel = (VGA_640X480 || mode_132) ? (3'd7 - s2_sub_x[2:0])
+                                                      : (3'd7 - s2_sub_x[3:1]);
+    wire       glyph_px = (!VGA_640X480 && mode_132 && (s2_sub_x == 4'd8))
                         ? 1'b0
                         : s2_glyph_bits[font_bit_sel];
 
-    wire [3:0] glyph_row_s2 = s2_sub_y[4:1];
+    wire [3:0] glyph_row_s2 = VGA_640X480 ? s2_sub_y[3:0] : s2_sub_y[4:1];
     wire       ul_px = attr_ul && (glyph_row_s2 == 4'd14);
     wire       cs_px = attr_cs && (s2_sub_x == 4'd0) && (glyph_row_s2 == 4'd14);
 
@@ -304,8 +313,8 @@ module pano5250_display #(
     wire       cur_px  = cur_hit && (cursor_block ? 1'b1 : (glyph_row_s2 >= 4'd13));
     wire       px_on   = cur_px ? ~fg_ri : fg_ri;
 
-    wire       oia_line   = oia_rule_en && (s2_row == oia_row) && (s2_sub_y < 5'd2);
-    wire       split_line = split_en    && (s2_row == split_row) && (s2_sub_y < 5'd2);
+    wire       oia_line   = oia_rule_en && (s2_row == oia_row) && (s2_sub_y < (VGA_640X480 ? 5'd1 : 5'd2));
+    wire       split_line = split_en    && (s2_row == split_row) && (s2_sub_y < (VGA_640X480 ? 5'd1 : 5'd2));
 
     // Palette lookup
     reg [23:0] pal_fg;
@@ -368,7 +377,7 @@ module pano5250_display #(
         endcase
     end
 
-    wire dim_scanline = scanline_en && s2_sub_y[0];
+    wire dim_scanline = VGA_640X480 ? 1'b0 : (scanline_en && s2_sub_y[0]);
 
     // Stage 3a: Register pixel decision and palette lookup to close >108 MHz timing
     reg        s3_px_on;
@@ -405,35 +414,35 @@ module pano5250_display #(
         end
     end
 
-    // Stage 3b: Final RGB mux and scanline dimming
+    // Stage 3b: Final RGB mux and scanline dimming (no rst -> avoids left-edge IOB SR pins)
     wire [23:0] px_color = s3_rule_on ? s3_pal_rule
                          : (s3_px_on ? s3_pal_fg : 24'h00_00_00);
     wire [7:0] out_r = s3_dim ? {1'b0, px_color[23:17]} : px_color[23:16];
     wire [7:0] out_g = s3_dim ? {1'b0, px_color[15:9]}  : px_color[15:8];
     wire [7:0] out_b = s3_dim ? {1'b0, px_color[7:1]}   : px_color[7:0];
 
+    initial begin
+        rgb_r     = 8'd0;
+        rgb_g     = 8'd0;
+        rgb_b     = 8'd0;
+        hsync_out = 1'b0;
+        vsync_out = 1'b0;
+        de_out    = 1'b0;
+    end
+
     always @(posedge pix_clk) begin
-        if (rst) begin
-            rgb_r     <= 8'd0;
-            rgb_g     <= 8'd0;
-            rgb_b     <= 8'd0;
-            hsync_out <= 1'b0;
-            vsync_out <= 1'b0;
-            de_out    <= 1'b0;
+        if (s3_active) begin
+            rgb_r <= out_r;
+            rgb_g <= out_g;
+            rgb_b <= out_b;
         end else begin
-            if (s3_active) begin
-                rgb_r <= out_r;
-                rgb_g <= out_g;
-                rgb_b <= out_b;
-            end else begin
-                rgb_r <= 8'd0;
-                rgb_g <= 8'd0;
-                rgb_b <= 8'd0;
-            end
-            hsync_out <= s3_hsync;
-            vsync_out <= s3_vsync;
-            de_out    <= s3_de;
+            rgb_r <= 8'd0;
+            rgb_g <= 8'd0;
+            rgb_b <= 8'd0;
         end
+        hsync_out <= s3_hsync;
+        vsync_out <= s3_vsync;
+        de_out    <= s3_de;
     end
 
 endmodule

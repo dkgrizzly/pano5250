@@ -42,10 +42,23 @@ TOP_RTL := \
 	rtl/top/pano5250_m0_top.v
 
 ISE_SETTINGS ?= /opt/Xilinx/14.7/ISE_DS/settings64.sh
-XC3SPROG     ?= xc3sprog
-G2_PART      := xc6slx150-2-fgg484
-FW_G2_H1_HEX := $(BUILD_DIR)/fw_g2_h1.hex
-FW_G2_H2_HEX := $(BUILD_DIR)/fw_g2_h2.hex
+XC3SPROG       ?= xc3sprog
+OPENFPGALOADER ?= /home/grizzly/.local/bin/openFPGALoader
+G2_PART        := xc6slx150-2-fgg484
+G1_PART        := xc3s1600e-5-fg320
+FW_G2_H1_HEX   := $(BUILD_DIR)/fw_g2_h1.hex
+FW_G2_H2_HEX   := $(BUILD_DIR)/fw_g2_h2.hex
+FW_G1_LIVE_HEX := $(BUILD_DIR)/fw_g1_live.hex
+
+G1_LIVE_FW_SRCS := \
+	fw/boot/start.S \
+	fw/common/libc_mini.c \
+	fw/ebcdic/codepages.c \
+	fw/net/net_stack.c \
+	fw/ds5250/ds5250.c \
+	fw/print/scs_print.c \
+	fw/tn5250/tn5250.c \
+	fw/app/g1_solstice_live.c
 
 H2_FW_SRCS := \
 	fw/boot/start.S \
@@ -60,8 +73,9 @@ H2_FW_SRCS := \
 	fw/app/g2_solstice_live.c
 
 BOARD_G2_RTL := rtl/boards/ch7301c_init.v rtl/boards/g2_clk_dvi.v
+BOARD_G1_RTL := rtl/boards/g1_ics307_cfg.v rtl/boards/g1_clk_vga.v
 G2_RTL := $(SOC_RTL) $(BOARD_G2_RTL) rtl/top/pano5250_g2_top.v
-G1_RTL := $(SOC_RTL) rtl/top/pano5250_g1_top.v
+G1_RTL := $(SOC_RTL) $(BOARD_G1_RTL) rtl/top/pano5250_g1_top.v
 
 APP_SRCS := \
 	fw/boot/start.S \
@@ -122,6 +136,15 @@ fw-g2-h2: dirs
 	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g2_h2.elf $(BUILD_DIR)/fw_g2_h2.bin
 	@ls -lh $(BUILD_DIR)/fw_g2_h2.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768
+
+fw-g1-live: dirs
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
+		-DNET_MAX_SOCKETS=1 -DNET_TCP_RX_BUF=1024 -DDS5250_MAX_ROWS=24 -DDS5250_MAX_COLS=80 \
+		-Ifw/include -T fw/boot/link_48k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
+	riscv64-unknown-elf-size $(BUILD_DIR)/fw_g1_live.elf
+	$(RV_OBJCPY) -O binary $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live.bin
+	@ls -lh $(BUILD_DIR)/fw_g1_live.bin
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HEX) --words 8192
 
 test-h3-usb: dirs
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_h3_ulpi.vvp rtl/periph/pano5250_ulpi_host.v sim/tb_pano5250_h3_ulpi.v
@@ -209,11 +232,11 @@ test-m1: font fw-m1
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_m1.vvp $(SOC_RTL) sim/tb_pano5250_m1.v
 	$(VVP) $(BUILD_DIR)/tb_pano5250_m1.vvp
 
-lint: font fw-m1 fw-g2-h2
+lint: font fw-m1 fw-g2-h2 fw-g1-live
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_m0_top $(TOP_RTL)
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_soc $(SOC_RTL)
 	$(VERILATOR) --lint-only -Wall --top-module pano5250_g2_top $(G2_RTL) rtl/boards/xilinx_sim_stubs.v
-	$(VERILATOR) --lint-only -Wall --top-module pano5250_g1_top $(G1_RTL)
+	$(VERILATOR) --lint-only -Wall --top-module pano5250_g1_top $(G1_RTL) rtl/boards/xilinx_sim_stubs.v
 	@echo "Verilator lint PASS"
 
 yosys-g2: font fw-g2-h2
@@ -246,6 +269,38 @@ bit-g2: yosys-g2 ise-g2
 prog-g2:
 	$(XC3SPROG) -c xpc $(BUILD_DIR)/ise_g2/pano5250_g2_jtag.bit
 
+yosys-g1: font fw-g1-live
+	@mkdir -p $(BUILD_DIR)/ise_g1
+	$(YOSYS) -q -l $(BUILD_DIR)/ise_g1/yosys_g1.log -p "\
+		read_verilog $(G1_RTL); \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G1_LIVE_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
+		synth_xilinx -family xc3se -ise -flatten -nowidelut -top pano5250_g1_top; \
+		delete t:\$$scopeinfo; \
+		stat; \
+		setundef -zero t:RAMB16*; \
+		write_edif -pvector ang $(BUILD_DIR)/ise_g1/pano5250_g1.edif"
+	$(PYTHON) tools/fix_edif_ise.py $(BUILD_DIR)/ise_g1/pano5250_g1.edif
+	@echo "=== Yosys G1 EDIF Summary ==="
+	@grep -E "Number of cells:|LUT|FD|RAMB16|ODDR2|DCM_SP|IOBUF|BUFG" $(BUILD_DIR)/ise_g1/yosys_g1.log | tail -n 25
+
+ise-g1:
+	@test -f "$(ISE_SETTINGS)" || (echo "ERROR: ISE settings not found at $(ISE_SETTINGS)" && exit 1)
+	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
+	cd $(BUILD_DIR)/ise_g1 && \
+	ngdbuild -aul -p $(G1_PART) -uc ../../constraints/pano_g1.ucf pano5250_g1.edif pano5250_g1.ngd && \
+	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 2 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
+	par -ol high -xe n -w pano5250_g1_map.ncd pano5250_g1.ncd pano5250_g1.pcf && \
+	$(PYTHON) ../../tools/g1_route_patch.py pano5250_g1.ncd pano5250_g1.pcf pano5250_g1.ncd && \
+	trce -v 3 -s 5 -n 5 -fastpaths pano5250_g1.ncd pano5250_g1.pcf -o pano5250_g1.twr && \
+	bitgen -w -g Binary:Yes -g StartupClk:Cclk -g UnusedPin:Pullnone pano5250_g1.ncd pano5250_g1.bit pano5250_g1.pcf && \
+	bitgen -w -g Binary:Yes -g StartupClk:JtagClk -g UnusedPin:Pullnone pano5250_g1.ncd pano5250_g1_jtag.bit pano5250_g1.pcf
+	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/ise_g1/pano5250_g1.twr | head -n 5 || true
+
+bit-g1: yosys-g1 ise-g1
+
+prog-g1:
+	$(OPENFPGALOADER) -c dirtyJtag $(BUILD_DIR)/ise_g1/pano5250_g1_jtag.bit
+
 synth-g2: font fw-g2-h2
 	@mkdir -p $(BUILD_DIR)/synth
 	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_g2_xc6s.log -p "\
@@ -256,14 +311,14 @@ synth-g2: font fw-g2-h2
 	@echo "=== Yosys xc6s (pano5250_g2_top: G2 / G2C / DZ22-2) Summary ==="
 	@grep -E "Number of cells:|LUT|FD|RAMB16|RAMB8|RAM64|RAM32|DSP48|BUFG" $(BUILD_DIR)/synth/yosys_g2_xc6s.log | tail -n 30
 
-synth-g1: font fw-m1
+synth-g1: font fw-g1-live
 	@mkdir -p $(BUILD_DIR)/synth
 	$(YOSYS) -q -l $(BUILD_DIR)/synth/yosys_g1_xc3s.log -p "\
 		read_verilog $(G1_RTL); \
-		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_M1_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
-		synth_xilinx -family xc3s -ise -flatten -nowidelut -top pano5250_g1_top; \
+		chparam -set BOOT_HEX \"$(CURDIR)/$(FW_G1_LIVE_HEX)\" -set FONT_HEX \"$(CURDIR)/$(FONT_HEX)\" pano5250_g1_top; \
+		synth_xilinx -family xc3se -ise -flatten -nowidelut -top pano5250_g1_top; \
 		stat"
-	@echo "=== Yosys xc3s (pano5250_g1_top: G1 XC3S1600E) Summary ==="
+	@echo "=== Yosys xc3se (pano5250_g1_top: G1 XC3S1600E) Summary ==="
 	@grep -E "Number of cells:|LUT|FD|RAMB16|RAMB8|RAM64|RAM32|DSP48|BUFG" $(BUILD_DIR)/synth/yosys_g1_xc3s.log | tail -n 30
 
 synth-check: synth-g2 synth-g1

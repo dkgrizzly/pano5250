@@ -100,5 +100,88 @@ module BUFGMUX #(
 );
     assign O = S ? I1 : I0;
 endmodule
+
+module DCM_SP #(
+    parameter real    CLKDV_DIVIDE          = 2.0,
+    parameter integer CLKFX_DIVIDE          = 1,
+    parameter integer CLKFX_MULTIPLY        = 4,
+    parameter         CLKIN_DIVIDE_BY_2     = "FALSE",
+    parameter real    CLKIN_PERIOD          = 10.0,
+    parameter         CLKOUT_PHASE_SHIFT    = "NONE",
+    parameter         CLK_FEEDBACK          = "1X",
+    parameter         DESKEW_ADJUST         = "SYSTEM_SYNCHRONOUS",
+    parameter         DFS_FREQUENCY_MODE    = "LOW",
+    parameter         DLL_FREQUENCY_MODE    = "LOW",
+    parameter         DUTY_CYCLE_CORRECTION = "TRUE",
+    parameter         FACTORY_JF            = 16'hC080,
+    parameter integer PHASE_SHIFT           = 0,
+    parameter         STARTUP_WAIT          = "FALSE"
+) (
+    input  wire       CLKIN,
+    input  wire       CLKFB,
+    input  wire       RST,
+    input  wire       DSSEN,
+    input  wire       PSINCDEC,
+    input  wire       PSEN,
+    input  wire       PSCLK,
+    output wire       CLK0,
+    output wire       CLK90,
+    output wire       CLK180,
+    output wire       CLK270,
+    output wire       CLK2X,
+    output wire       CLK2X180,
+    output wire       CLKDV,
+    output wire       CLKFX,
+    output wire       CLKFX180,
+    output wire       LOCKED,
+    output wire       PSDONE,
+    output wire [7:0] STATUS
+);
+    wire _unused = CLKFB | RST | DSSEN | PSINCDEC | PSEN | PSCLK;
+    assign CLK0     = CLKIN;
+    assign CLK90    = 1'b0;
+    assign CLK180   = ~CLKIN;
+    assign CLK270   = 1'b0;
+    assign CLK2X    = CLKIN;
+    assign CLK2X180 = ~CLKIN;
+    assign CLKDV    = CLKIN;
+    assign CLKFX    = CLKIN;
+    assign CLKFX180 = ~CLKIN;
+    assign LOCKED   = 1'b1;
+    assign PSDONE   = 1'b0;
+    assign STATUS   = 8'd0;
+endmodule
+
+module FDCE #(
+    parameter INIT = 1'b0
+) (
+    input  wire C,
+    input  wire CE,
+    input  wire CLR,
+    input  wire D,
+    output reg  Q
+);
+    initial Q = INIT;
+    always @(posedge C or posedge CLR) begin
+        if (CLR)     Q <= 1'b0;
+        else if (CE) Q <= D;
+    end
+endmodule
+
+module FDPE #(
+    parameter INIT = 1'b1
+) (
+    input  wire C,
+    input  wire CE,
+    input  wire PRE,
+    input  wire D,
+    output reg  Q
+);
+    initial Q = INIT;
+    always @(posedge C or posedge PRE) begin
+        if (PRE)     Q <= 1'b1;
+        else if (CE) Q <= D;
+    end
+endmodule
 /* verilator lint_on UNUSEDPARAM */
 /* verilator lint_on DECLFILENAME */

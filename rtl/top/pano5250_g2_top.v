@@ -180,6 +180,7 @@ module pano5250_g2_top #(
     ) u_soc (
         .clk          (sys_clk),
         .pix_clk      (pix_clk),
+        .pix_clk_ready (1'b1),
         .rst          (rst),
         .uart_txd     (uart_txd),
         .uart_rxd     (uart_rxd),

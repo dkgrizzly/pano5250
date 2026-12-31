@@ -28,6 +28,7 @@ module tb_pano5250_m1;
     ) dut (
         .clk        (clk),
         .pix_clk    (clk),
+        .pix_clk_ready (1'b1),
         .rst        (rst),
         .uart_txd   (uart_txd),
         .uart_rxd   (1'b1),

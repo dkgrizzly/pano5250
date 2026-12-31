@@ -4,7 +4,7 @@ Pano5250 is a clean-room terminal simulator for Pano Logic FPGA zero clients. It
 
 ## Project Status
 
-Milestones M0 through M10 are complete in simulation and host tests. Hardware bring-up on Pano Logic G2 Rev B passed for dual DVI, Gigabit Ethernet, TN5250, and USB HID. The repository contains the RTL SoC, dual-head display engine, ULPI USB host, crypto cores, and RV32IM firmware.
+Milestones M0 through M10 are complete in simulation and host tests. Hardware bring-up on Pano Logic G2 Rev B passed for dual DVI, Gigabit Ethernet, TN5250, and USB HID. Hardware bring-up on Pano Logic G1 passed for single-head VGA, MII Ethernet, UART input, and live TN5250. The repository contains the RTL SoC, dual-head display engine, ULPI USB host, crypto cores, and RV32IM firmware.
 
 ## Target Hardware
 
@@ -60,6 +60,7 @@ You can set XID Format 0 or XID Format 3, `IDBLK`, `IDNUM`, MAC addresses, SAP v
 | `rtl/crypto/` | Iterative AES-128 and SHA-256 hardware cores with MMIO wrapper |
 | `rtl/soc/` | Parameterized SoC top module for single-head and dual-head boards |
 | `rtl/top/` | M0 test top, G2 and DZ22-2 wrapper, and trimmed G1 wrapper |
+| `rtl/boards/` | Clean-room board clock, pad, and ICS307 synthesizer wrappers for G1 and G2 |
 | `fw/` | Monolithic RV32IM firmware for setup UI, 5250, TN5250E, TLS, LLC2, DLSw, and SNA |
 | `sim/` | Self-checking Icarus Verilog testbenches for M0, M1, M2, M4, and M7 |
 | `tests/` | Host C unit and integration tests for M2 through M9 |
@@ -128,5 +129,5 @@ Each command must exit with code 0. Every test log must show zero failures.
 This README uses these Technical Names in agreement with ASD-STE100 rules:
 
 - `terminal simulator`, `zero client`, `display engine`, `font ROM`, `cell attribute`, `OIA rule line`, `split-screen`, `dual-head`
-- `scanline dimming`, `codepage`, `clean-room`, `pin constraints`, `testbench`, `lint check`, `synthesis check`, `bitstream`
-- `AES-128`, `BTU`, `CRC-32`, `DLSw`, `EBCDIC`, `ENPTUI`, `FPGA`, `GPIO`, `HID`, `I2C`, `I2S`, `LLC2`, `LPR`, `LU`, `MAC`, `MMIO`, `PU`, `RTL`, `RV32IM`, `SABME`, `SAP`, `SCS`, `SHA-256`, `SNA`, `SoC`, `SPI`, `SRAM`, `TCP`, `TLS`, `TN5250`, `TN5250E`, `TN5250S`, `UART`, `USB`, `XID`
+- `scanline dimming`, `codepage`, `clean-room`, `pin constraints`, `testbench`, `lint check`, `synthesis check`, `bitstream`, `single-head`
+- `AES-128`, `BTU`, `CRC-32`, `DLSw`, `EBCDIC`, `ENPTUI`, `FPGA`, `GPIO`, `HID`, `I2C`, `I2S`, `ICS307`, `LLC2`, `LPR`, `LU`, `MAC`, `MII`, `MMIO`, `PU`, `RTL`, `RV32IM`, `SABME`, `SAP`, `SCS`, `SHA-256`, `SNA`, `SoC`, `SPI`, `SRAM`, `TCP`, `TLS`, `TN5250`, `TN5250E`, `TN5250S`, `UART`, `USB`, `VGA`, `XID`

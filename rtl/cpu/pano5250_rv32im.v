@@ -23,17 +23,26 @@ module pano5250_rv32im #(
     output wire [31:0] dbg_pc
 );
 
-    localparam [2:0] S_FETCH = 3'd0;
-    localparam [2:0] S_EXEC  = 3'd1;
-    localparam [2:0] S_MEM   = 3'd2;
-    localparam [2:0] S_MUL   = 3'd3;
-    localparam [2:0] S_DIV   = 3'd4;
-    localparam [2:0] S_HALT  = 3'd5;
+    localparam [2:0] S_FETCH  = 3'd0;
+    localparam [2:0] S_EXEC   = 3'd1;
+    localparam [2:0] S_MEM    = 3'd2;
+    localparam [2:0] S_MUL    = 3'd3;
+    localparam [2:0] S_DIV    = 3'd4;
+    localparam [2:0] S_HALT   = 3'd5;
+    localparam [2:0] S_DECODE = 3'd6;
 
     reg [2:0]  state;
     reg [31:0] pc;
     reg [31:0] ir;
-    reg [31:0] regs [0:31];
+    reg [31:0] rv1_q;
+    reg [31:0] rv2_q;
+    (* ram_style = "distributed" *) reg [31:0] regs [0:31];
+
+    integer ri;
+    initial begin
+        for (ri = 0; ri < 32; ri = ri + 1)
+            regs[ri] = 32'd0;
+    end
 
     assign dbg_pc = pc;
 
@@ -54,27 +63,27 @@ module pano5250_rv32im #(
     wire [31:0] rv1 = (rs1 == 5'd0) ? 32'd0 : regs[rs1];
     wire [31:0] rv2 = (rs2 == 5'd0) ? 32'd0 : regs[rs2];
 
-    // ALU helpers
+    // ALU helpers (use registered operands from S_DECODE)
     wire is_r_type  = (opcode == 7'b0110011);
     wire is_m_ext   = is_r_type && (funct7 == 7'b0000001);
-    wire [31:0] op_b = is_r_type ? rv2 : imm_i;
+    wire [31:0] op_b = is_r_type ? rv2_q : imm_i;
     wire sub_en     = is_r_type && funct7[5];
     wire arith_sh   = funct7[5];
     wire [4:0] shamt = op_b[4:0];
 
-    wire signed [31:0] sra_res = $signed(rv1) >>> shamt;
+    wire signed [31:0] sra_res = $signed(rv1_q) >>> shamt;
 
     reg [31:0] alu_res;
     always @(*) begin
         case (funct3)
-            3'b000: alu_res = sub_en ? (rv1 - op_b) : (rv1 + op_b);
-            3'b001: alu_res = rv1 << shamt;
-            3'b010: alu_res = ($signed(rv1) < $signed(op_b)) ? 32'd1 : 32'd0;
-            3'b011: alu_res = (rv1 < op_b) ? 32'd1 : 32'd0;
-            3'b100: alu_res = rv1 ^ op_b;
-            3'b101: alu_res = arith_sh ? $unsigned(sra_res) : (rv1 >> shamt);
-            3'b110: alu_res = rv1 | op_b;
-            3'b111: alu_res = rv1 & op_b;
+            3'b000: alu_res = sub_en ? (rv1_q - op_b) : (rv1_q + op_b);
+            3'b001: alu_res = rv1_q << shamt;
+            3'b010: alu_res = ($signed(rv1_q) < $signed(op_b)) ? 32'd1 : 32'd0;
+            3'b011: alu_res = (rv1_q < op_b) ? 32'd1 : 32'd0;
+            3'b100: alu_res = rv1_q ^ op_b;
+            3'b101: alu_res = arith_sh ? $unsigned(sra_res) : (rv1_q >> shamt);
+            3'b110: alu_res = rv1_q | op_b;
+            3'b111: alu_res = rv1_q & op_b;
             default: alu_res = 32'd0;
         endcase
     end
@@ -83,29 +92,13 @@ module pano5250_rv32im #(
     reg br_take;
     always @(*) begin
         case (funct3)
-            3'b000: br_take = (rv1 == rv2);
-            3'b001: br_take = (rv1 != rv2);
-            3'b100: br_take = ($signed(rv1) < $signed(rv2));
-            3'b101: br_take = ($signed(rv1) >= $signed(rv2));
-            3'b110: br_take = (rv1 < rv2);
-            3'b111: br_take = (rv1 >= rv2);
+            3'b000: br_take = (rv1_q == rv2_q);
+            3'b001: br_take = (rv1_q != rv2_q);
+            3'b100: br_take = ($signed(rv1_q) < $signed(rv2_q));
+            3'b101: br_take = ($signed(rv1_q) >= $signed(rv2_q));
+            3'b110: br_take = (rv1_q < rv2_q);
+            3'b111: br_take = (rv1_q >= rv2_q);
             default: br_take = 1'b0;
-        endcase
-    end
-
-    // Load/store address & lane formatting
-    wire [31:0] eff_addr  = (opcode == 7'b0100011) ? (rv1 + imm_s) : (rv1 + imm_i);
-    wire [1:0]  mem_off   = mem_addr[1:0];
-    wire [31:0] ld_shift  = mem_rdata >> {mem_off, 3'b000};
-    reg  [31:0] ld_val;
-    always @(*) begin
-        case (funct3)
-            3'b000: ld_val = {{24{ld_shift[7]}}, ld_shift[7:0]};   // LB
-            3'b001: ld_val = {{16{ld_shift[15]}}, ld_shift[15:0]}; // LH
-            3'b010: ld_val = mem_rdata;                            // LW
-            3'b100: ld_val = {24'd0, ld_shift[7:0]};               // LBU
-            3'b101: ld_val = {16'd0, ld_shift[15:0]};              // LHU
-            default: ld_val = mem_rdata;
         endcase
     end
 
@@ -120,6 +113,22 @@ module pano5250_rv32im #(
     reg        mem_is_store;
     reg [2:0]  mem_fn3;
     reg [4:0]  mem_rd;
+
+    // Load/store address & lane formatting
+    wire [31:0] eff_addr  = (opcode == 7'b0100011) ? (rv1_q + imm_s) : (rv1_q + imm_i);
+    wire [1:0]  mem_off   = mem_addr[1:0];
+    wire [31:0] ld_shift  = mem_rdata >> {mem_off, 3'b000};
+    reg  [31:0] ld_val;
+    always @(*) begin
+        case (mem_fn3)
+            3'b000: ld_val = {{24{ld_shift[7]}}, ld_shift[7:0]};   // LB
+            3'b001: ld_val = {{16{ld_shift[15]}}, ld_shift[15:0]}; // LH
+            3'b010: ld_val = mem_rdata;                            // LW
+            3'b100: ld_val = {24'd0, ld_shift[7:0]};               // LBU
+            3'b101: ld_val = {16'd0, ld_shift[15:0]};              // LHU
+            default: ld_val = mem_rdata;
+        endcase
+    end
 
     // Unsigned multiply step (with carry out of add into bit 63)
     wire [32:0] mul_add_c   = {1'b0, md_acc[63:32]} + (md_acc[0] ? {1'b0, md_op_b} : 33'd0);
@@ -138,21 +147,121 @@ module pano5250_rv32im #(
     // Combinational sign/magnitude prep for M-ext
     wire mul_a_sig = (funct3 == 3'b001) || (funct3 == 3'b010);
     wire mul_b_sig = (funct3 == 3'b001);
-    wire [31:0] mul_abs_a = (mul_a_sig && rv1[31]) ? (~rv1 + 32'd1) : rv1;
-    wire [31:0] mul_abs_b = (mul_b_sig && rv2[31]) ? (~rv2 + 32'd1) : rv2;
+    wire [31:0] mul_abs_a = (mul_a_sig && rv1_q[31]) ? (~rv1_q + 32'd1) : rv1_q;
+    wire [31:0] mul_abs_b = (mul_b_sig && rv2_q[31]) ? (~rv2_q + 32'd1) : rv2_q;
     wire div_sig   = ~funct3[0];
-    wire [31:0] div_abs_a = (div_sig && rv1[31]) ? (~rv1 + 32'd1) : rv1;
-    wire [31:0] div_abs_b = (div_sig && rv2[31]) ? (~rv2 + 32'd1) : rv2;
+    wire [31:0] div_abs_a = (div_sig && rv1_q[31]) ? (~rv1_q + 32'd1) : rv1_q;
+    wire [31:0] div_abs_b = (div_sig && rv2_q[31]) ? (~rv2_q + 32'd1) : rv2_q;
 
     wire _unused_ok = |ld_shift[31:16];
 
-    integer ri;
+    // Single reset-free register file write port for distributed RAM inference
+    reg        reg_we;
+    reg [4:0]  reg_waddr;
+    reg [31:0] reg_wdata;
+
+    always @(*) begin
+        reg_we    = 1'b0;
+        reg_waddr = 5'd0;
+        reg_wdata = 32'd0;
+        if (!rst) begin
+            case (state)
+                S_EXEC: begin
+                    case (opcode)
+                        7'b0110111: begin // LUI
+                            reg_we    = 1'b1;
+                            reg_waddr = rd;
+                            reg_wdata = imm_u;
+                        end
+                        7'b0010111: begin // AUIPC
+                            reg_we    = 1'b1;
+                            reg_waddr = rd;
+                            reg_wdata = pc + imm_u;
+                        end
+                        7'b1101111, // JAL
+                        7'b1100111: begin // JALR
+                            reg_we    = 1'b1;
+                            reg_waddr = rd;
+                            reg_wdata = pc + 32'd4;
+                        end
+                        7'b0010011: begin // OP-IMM
+                            reg_we    = 1'b1;
+                            reg_waddr = rd;
+                            reg_wdata = alu_res;
+                        end
+                        7'b0110011: begin // OP / M-ext
+                            if (is_m_ext) begin
+                                if (funct3[2]) begin
+                                    if (rv2_q == 32'd0) begin
+                                        reg_we    = 1'b1;
+                                        reg_waddr = rd;
+                                        reg_wdata = funct3[1] ? rv1_q : 32'hFFFF_FFFF;
+                                    end else if (div_sig && (rv1_q == 32'h8000_0000) && (rv2_q == 32'hFFFF_FFFF)) begin
+                                        reg_we    = 1'b1;
+                                        reg_waddr = rd;
+                                        reg_wdata = funct3[1] ? 32'd0 : 32'h8000_0000;
+                                    end
+                                end
+                            end else begin
+                                reg_we    = 1'b1;
+                                reg_waddr = rd;
+                                reg_wdata = alu_res;
+                            end
+                        end
+                        7'b1110011: begin // SYSTEM (CSR reads return 0)
+                            if (funct3 != 3'b000) begin
+                                reg_we    = 1'b1;
+                                reg_waddr = rd;
+                                reg_wdata = 32'd0;
+                            end
+                        end
+                        default: begin
+                        end
+                    endcase
+                end
+
+                S_MEM: begin
+                    if (mem_valid && mem_ready && !mem_is_store) begin
+                        reg_we    = 1'b1;
+                        reg_waddr = mem_rd;
+                        reg_wdata = ld_val;
+                    end
+                end
+
+                S_MUL: begin
+                    if (md_cnt == 6'd31) begin
+                        reg_we    = 1'b1;
+                        reg_waddr = md_rd;
+                        reg_wdata = (md_fn3 == 3'b000) ? mul_signed[31:0] : mul_signed[63:32];
+                    end
+                end
+
+                S_DIV: begin
+                    if (md_cnt == 6'd31) begin
+                        reg_we    = 1'b1;
+                        reg_waddr = md_rd;
+                        reg_wdata = md_fn3[1] ? div_r_final : div_q_final;
+                    end
+                end
+
+                default: begin
+                end
+            endcase
+        end
+    end
+
+    always @(posedge clk) begin
+        if (reg_we && (reg_waddr != 5'd0))
+            regs[reg_waddr] <= reg_wdata;
+    end
 
     always @(posedge clk) begin
         if (rst) begin
             state        <= S_FETCH;
             pc           <= RESET_PC;
             ir           <= 32'h0000_0013; // NOP
+            rv1_q        <= 32'd0;
+            rv2_q        <= 32'd0;
             mem_valid    <= 1'b0;
             mem_addr     <= RESET_PC;
             mem_wdata    <= 32'd0;
@@ -168,8 +277,6 @@ module pano5250_rv32im #(
             mem_is_store <= 1'b0;
             mem_fn3      <= 3'd0;
             mem_rd       <= 5'd0;
-            for (ri = 0; ri < 32; ri = ri + 1)
-                regs[ri] <= 32'd0;
         end else begin
             case (state)
                 S_FETCH: begin
@@ -179,30 +286,32 @@ module pano5250_rv32im #(
                     if (mem_valid && mem_ready) begin
                         ir        <= mem_rdata;
                         mem_valid <= 1'b0;
-                        state     <= S_EXEC;
+                        state     <= S_DECODE;
                     end
+                end
+
+                S_DECODE: begin
+                    rv1_q <= rv1;
+                    rv2_q <= rv2;
+                    state <= S_EXEC;
                 end
 
                 S_EXEC: begin
                     case (opcode)
                         7'b0110111: begin // LUI
-                            if (rd != 5'd0) regs[rd] <= imm_u;
                             pc    <= pc + 32'd4;
                             state <= S_FETCH;
                         end
                         7'b0010111: begin // AUIPC
-                            if (rd != 5'd0) regs[rd] <= pc + imm_u;
                             pc    <= pc + 32'd4;
                             state <= S_FETCH;
                         end
                         7'b1101111: begin // JAL
-                            if (rd != 5'd0) regs[rd] <= pc + 32'd4;
                             pc    <= pc + imm_j;
                             state <= S_FETCH;
                         end
                         7'b1100111: begin // JALR
-                            if (rd != 5'd0) regs[rd] <= pc + 32'd4;
-                            pc    <= (rv1 + imm_i) & 32'hFFFF_FFFE;
+                            pc    <= (rv1_q + imm_i) & 32'hFFFF_FFFE;
                             state <= S_FETCH;
                         end
                         7'b1100011: begin // BRANCH
@@ -226,22 +335,21 @@ module pano5250_rv32im #(
                             mem_rd       <= 5'd0;
                             case (funct3)
                                 3'b000: begin // SB
-                                    mem_wdata <= {4{rv2[7:0]}};
+                                    mem_wdata <= {4{rv2_q[7:0]}};
                                     mem_wstrb <= 4'b0001 << eff_addr[1:0];
                                 end
                                 3'b001: begin // SH
-                                    mem_wdata <= {2{rv2[15:0]}};
+                                    mem_wdata <= {2{rv2_q[15:0]}};
                                     mem_wstrb <= eff_addr[1] ? 4'b1100 : 4'b0011;
                                 end
                                 default: begin // SW
-                                    mem_wdata <= rv2;
+                                    mem_wdata <= rv2_q;
                                     mem_wstrb <= 4'b1111;
                                 end
                             endcase
                             state <= S_MEM;
                         end
                         7'b0010011: begin // OP-IMM
-                            if (rd != 5'd0) regs[rd] <= alu_res;
                             pc    <= pc + 32'd4;
                             state <= S_FETCH;
                         end
@@ -252,32 +360,27 @@ module pano5250_rv32im #(
                                 md_cnt <= 6'd0;
                                 if (!funct3[2]) begin
                                     // MUL, MULH, MULHSU, MULHU
-                                    md_neg_q <= (mul_a_sig && rv1[31]) ^ (mul_b_sig && rv2[31]);
+                                    md_neg_q <= (mul_a_sig && rv1_q[31]) ^ (mul_b_sig && rv2_q[31]);
                                     md_acc   <= {32'd0, mul_abs_a};
                                     md_op_b  <= mul_abs_b;
                                     state    <= S_MUL;
                                 end else begin
                                     // DIV, DIVU, REM, REMU
-                                    if (rv2 == 32'd0) begin
-                                        if (rd != 5'd0)
-                                            regs[rd] <= funct3[1] ? rv1 : 32'hFFFF_FFFF;
+                                    if (rv2_q == 32'd0) begin
                                         pc    <= pc + 32'd4;
                                         state <= S_FETCH;
-                                    end else if (div_sig && (rv1 == 32'h8000_0000) && (rv2 == 32'hFFFF_FFFF)) begin
-                                        if (rd != 5'd0)
-                                            regs[rd] <= funct3[1] ? 32'd0 : 32'h8000_0000;
+                                    end else if (div_sig && (rv1_q == 32'h8000_0000) && (rv2_q == 32'hFFFF_FFFF)) begin
                                         pc    <= pc + 32'd4;
                                         state <= S_FETCH;
                                     end else begin
-                                        md_neg_q <= (div_sig && rv1[31]) ^ (div_sig && rv2[31]);
-                                        md_neg_r <= (div_sig && rv1[31]);
+                                        md_neg_q <= (div_sig && rv1_q[31]) ^ (div_sig && rv2_q[31]);
+                                        md_neg_r <= (div_sig && rv1_q[31]);
                                         md_op_b  <= div_abs_b;
                                         md_acc   <= {32'd0, div_abs_a};
                                         state    <= S_DIV;
                                     end
                                 end
                             end else begin
-                                if (rd != 5'd0) regs[rd] <= alu_res;
                                 pc    <= pc + 32'd4;
                                 state <= S_FETCH;
                             end
@@ -292,7 +395,6 @@ module pano5250_rv32im #(
                                 state  <= S_HALT;
                             end else begin
                                 // Minimal CSR reads return 0 safely
-                                if (rd != 5'd0) regs[rd] <= 32'd0;
                                 pc    <= pc + 32'd4;
                                 state <= S_FETCH;
                             end
@@ -306,17 +408,6 @@ module pano5250_rv32im #(
 
                 S_MEM: begin
                     if (mem_valid && mem_ready) begin
-                        if (!mem_is_store && (mem_rd != 5'd0)) begin
-                            // Re-decode load format using latched mem_fn3
-                            case (mem_fn3)
-                                3'b000: regs[mem_rd] <= {{24{ld_shift[7]}}, ld_shift[7:0]};
-                                3'b001: regs[mem_rd] <= {{16{ld_shift[15]}}, ld_shift[15:0]};
-                                3'b010: regs[mem_rd] <= mem_rdata;
-                                3'b100: regs[mem_rd] <= {24'd0, ld_shift[7:0]};
-                                3'b101: regs[mem_rd] <= {16'd0, ld_shift[15:0]};
-                                default: regs[mem_rd] <= ld_val;
-                            endcase
-                        end
                         mem_valid <= 1'b0;
                         mem_wstrb <= 4'd0;
                         pc        <= pc + 32'd4;
@@ -327,12 +418,6 @@ module pano5250_rv32im #(
                 S_MUL: begin
                     md_acc <= mul_step;
                     if (md_cnt == 6'd31) begin
-                        if (md_rd != 5'd0) begin
-                            if (md_fn3 == 3'b000)
-                                regs[md_rd] <= mul_signed[31:0];
-                            else
-                                regs[md_rd] <= mul_signed[63:32];
-                        end
                         pc    <= pc + 32'd4;
                         state <= S_FETCH;
                     end else begin
@@ -343,9 +428,6 @@ module pano5250_rv32im #(
                 S_DIV: begin
                     md_acc <= div_step;
                     if (md_cnt == 6'd31) begin
-                        if (md_rd != 5'd0) begin
-                            regs[md_rd] <= md_fn3[1] ? div_r_final : div_q_final;
-                        end
                         pc    <= pc + 32'd4;
                         state <= S_FETCH;
                     end else begin

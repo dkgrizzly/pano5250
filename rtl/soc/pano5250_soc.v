@@ -10,19 +10,23 @@
 //   0x2000_2000 .. 0x2000_200F    Timer and GPIO
 
 module pano5250_soc #(
-    parameter        BOOT_HEX   = "build/fw_m1.hex",
-    parameter        FONT_HEX   = "build/font_8x16.hex",
-    parameter        SRAM_WORDS = 4096,   // 16 KB (G2) or 2048 = 8 KB (G1)
-    parameter        SRAM_AW    = 12,     // log2(SRAM_WORDS)
+    parameter        BOOT_HEX      = "build/fw_m1.hex",
+    parameter        FONT_HEX      = "build/font_8x16.hex",
+    parameter        SRAM_WORDS    = 4096,   // 16 KB (G2) or 2048 = 8 KB (G1)
+    parameter        SRAM_AW       = 12,     // log2(SRAM_WORDS)
+    parameter        SRAM_HI_WORDS = 0,      // optional upper SRAM bank (G1: 4096 = 16 KB)
+    parameter        SRAM_HI_AW    = 12,     // log2(SRAM_HI_WORDS)
     parameter        NUM_HEADS     = 2,
     parameter        ENABLE_CRYPTO = 1,
     parameter        USE_GMII_ETH  = 0,
     parameter        USE_ULPI_USB  = 0,
+    parameter        VGA_640X480   = 0,
     parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
     input  wire        clk,
     input  wire        pix_clk,
+    input  wire        pix_clk_ready,
     input  wire        rst,
 
     // UART
@@ -138,25 +142,73 @@ module pano5250_soc #(
 
     // ------------------------------------------------------------------
     // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
+    //    Optional upper bank (SRAM_HI_WORDS > 0) gives split 32K+16K = 48K
     // ------------------------------------------------------------------
-    reg [31:0] sram [0:SRAM_WORDS-1];
-    reg [31:0] sram_rdata;
-    reg        sram_ready_r;
+    wire [31:0] sram_rdata;
+    reg         sram_ready_r;
 
-    initial begin
-        $readmemh(BOOT_HEX, sram);
-    end
+    generate
+        if (SRAM_HI_WORDS > 0) begin : gen_sram_split
+            reg [31:0] sram    [0:SRAM_WORDS-1];
+            reg [31:0] sram_hi [0:SRAM_HI_WORDS-1];
+            reg [31:0] sram_lo_rdata;
+            reg [31:0] sram_hi_rdata;
+            reg        sel_sram_hi_r;
 
-    wire [SRAM_AW-1:0] sram_waddr = mem_addr[SRAM_AW+1:2];
+            initial begin
+                $readmemh(BOOT_HEX, sram);
+            end
+
+            wire sel_sram_hi = sel_sram &&  mem_addr[SRAM_AW+2];
+            wire sel_sram_lo = sel_sram && !mem_addr[SRAM_AW+2];
+            wire [SRAM_AW-1:0]    sram_waddr    = mem_addr[SRAM_AW+1:2];
+            wire [SRAM_HI_AW-1:0] sram_hi_waddr = mem_addr[SRAM_HI_AW+1:2];
+
+            always @(posedge clk) begin
+                if (sel_sram_lo) begin
+                    if (mem_wstrb[0]) sram[sram_waddr][7:0]   <= mem_wdata[7:0];
+                    if (mem_wstrb[1]) sram[sram_waddr][15:8]  <= mem_wdata[15:8];
+                    if (mem_wstrb[2]) sram[sram_waddr][23:16] <= mem_wdata[23:16];
+                    if (mem_wstrb[3]) sram[sram_waddr][31:24] <= mem_wdata[31:24];
+                    sram_lo_rdata <= sram[sram_waddr];
+                end
+                if (sel_sram_hi) begin
+                    if (mem_wstrb[0]) sram_hi[sram_hi_waddr][7:0]   <= mem_wdata[7:0];
+                    if (mem_wstrb[1]) sram_hi[sram_hi_waddr][15:8]  <= mem_wdata[15:8];
+                    if (mem_wstrb[2]) sram_hi[sram_hi_waddr][23:16] <= mem_wdata[23:16];
+                    if (mem_wstrb[3]) sram_hi[sram_hi_waddr][31:24] <= mem_wdata[31:24];
+                    sram_hi_rdata <= sram_hi[sram_hi_waddr];
+                end
+                if (sel_sram)
+                    sel_sram_hi_r <= sel_sram_hi;
+            end
+
+            assign sram_rdata = sel_sram_hi_r ? sram_hi_rdata : sram_lo_rdata;
+        end else begin : gen_sram_single
+            reg [31:0] sram [0:SRAM_WORDS-1];
+            reg [31:0] sram_lo_rdata;
+
+            initial begin
+                $readmemh(BOOT_HEX, sram);
+            end
+
+            wire [SRAM_AW-1:0] sram_waddr = mem_addr[SRAM_AW+1:2];
+
+            always @(posedge clk) begin
+                if (sel_sram) begin
+                    if (mem_wstrb[0]) sram[sram_waddr][7:0]   <= mem_wdata[7:0];
+                    if (mem_wstrb[1]) sram[sram_waddr][15:8]  <= mem_wdata[15:8];
+                    if (mem_wstrb[2]) sram[sram_waddr][23:16] <= mem_wdata[23:16];
+                    if (mem_wstrb[3]) sram[sram_waddr][31:24] <= mem_wdata[31:24];
+                    sram_lo_rdata <= sram[sram_waddr];
+                end
+            end
+
+            assign sram_rdata = sram_lo_rdata;
+        end
+    endgenerate
 
     always @(posedge clk) begin
-        if (sel_sram) begin
-            if (mem_wstrb[0]) sram[sram_waddr][7:0]   <= mem_wdata[7:0];
-            if (mem_wstrb[1]) sram[sram_waddr][15:8]  <= mem_wdata[15:8];
-            if (mem_wstrb[2]) sram[sram_waddr][23:16] <= mem_wdata[23:16];
-            if (mem_wstrb[3]) sram[sram_waddr][31:24] <= mem_wdata[31:24];
-            sram_rdata <= sram[sram_waddr];
-        end
         if (rst)
             sram_ready_r <= 1'b0;
         else
@@ -363,11 +415,24 @@ module pano5250_soc #(
         end
     end
 
+    // Synchronize system reset and pixel-clock ready into the pixel clock domain
+    wire pix_rst_in = rst || !pix_clk_ready;
+    /* verilator lint_off SYNCASYNCNET */
+    (* ASYNC_REG = "TRUE" *) reg [1:0] pix_rst_sync;
+    initial pix_rst_sync = 2'b11;
+    always @(posedge pix_clk or posedge pix_rst_in) begin
+        if (pix_rst_in) pix_rst_sync <= 2'b11;
+        else            pix_rst_sync <= {pix_rst_sync[0], 1'b0};
+    end
+    /* verilator lint_on SYNCASYNCNET */
+    wire pix_rst = pix_rst_sync[1];
+
     pano5250_display #(
-        .FONT_HEX (FONT_HEX)
+        .FONT_HEX    (FONT_HEX),
+        .VGA_640X480 (VGA_640X480)
     ) u_disp0 (
         .pix_clk      (pix_clk),
-        .rst          (rst),
+        .rst          (pix_rst),
         .wr_clk       (clk),
         .wr_en        (d0_is_cell && bus_we),
         .wr_addr      (mem_addr[13:2]),
@@ -422,7 +487,7 @@ module pano5250_soc #(
                 .FONT_HEX (FONT_HEX)
             ) u_disp1 (
                 .pix_clk      (pix_clk),
-                .rst          (rst),
+                .rst          (pix_rst),
                 .wr_clk       (clk),
                 .wr_en        (d1_is_cell && bus_we),
                 .wr_addr      (mem_addr[13:2]),
