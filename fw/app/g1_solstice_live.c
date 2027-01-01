@@ -36,7 +36,7 @@
 #define PR_SESS_IDX      4u
 #define LOCAL_PORT_BASE  40525u
 #define PRINT_LOCAL_PORT 40600u
-#define POST_DURATION_MS 5000u
+#define POST_DURATION_MS 10000u
 #define MOUSE_TIMEOUT_MS 3000u
 
 /* Connection stages for display & printer sessions */
@@ -451,14 +451,14 @@ static void clear_screen_grid(uint8_t is_132, uint8_t attr)
 COLD_TEXT static void render_post_screen(void)
 {
     static const char *const logo[8] = {
-        "##.######.....######...##.######.....######...",
-        "###....###...##....##..###....###...##....##..",
-        "###....###.........##..###....###..##......##.",
-        "###....###....#######..###....###..##......##.",
-        "###....###...##....##..###....###...##....##..",
-        "##.######.....######.#.###....###....######...",
-        "###...........................................",
-        "###..........................................."
+        "__######_...._#######_..__#######_..._#######_.",
+        "###....###...^.....###..###....###..^......^###",
+        "###....###...______###..###....###.._##.....###",
+        "###....###.._##^^..###..###....###..###.....###",
+        "###..._###..###_...###..###....###...###..._##^",
+        "########^....^^######^..###....###....^#####^^.",
+        "###............................................",
+        "##^............................................"
     };
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
     int r, c;
@@ -470,12 +470,15 @@ COLD_TEXT static void render_post_screen(void)
     DISP_MOUSE(DISP0_BASE) = 0u;
     clear_screen_grid(0u, A_GREEN);
 
-    /* Centered 8-line lowercase "pano" block art on lines 4-11 (rows 3-10) */
+    /* Centered 8-line lowercase "pano" half-block art on lines 4-11 (rows 3-10) */
     for (r = 0; r < 8; r++) {
         const char *line = logo[r];
         for (c = 0; line[c] != '\0'; c++) {
-            if (line[c] == '#') {
-                ram[(3 + r) * 80 + 17 + c] = CELL(A_WHITE, 0x93u);
+            uint8_t g = (line[c] == '#') ? 0x93u
+                      : (line[c] == '_') ? 0x94u
+                      : (line[c] == '^') ? 0x95u : 0u;
+            if (g != 0u) {
+                ram[(3 + r) * 80 + 16 + c] = CELL(A_WHITE, g);
             }
         }
     }
