@@ -198,6 +198,7 @@ module pano5250_m0_top #(
         .wr_addr      (mux_wr_addr),
         .wr_data      (mux_wr_data),
         .mode_timing  (mode_timing),
+        .video_mode   (2'd0),
         .mode_132     (mode_132),
         .palette_sel  (palette_sel),
         .scanline_en  (scanline_en),

@@ -171,6 +171,7 @@ void setup_ui_sync_from_ptcf(setup_ui_t *ui, const ptcf_config_t *cfg)
 {
     int s;
     ui->palette      = (uint8_t)(cfg->palette & 3u);
+    ui->video_mode   = (uint8_t)PTCF_VMODE_GET(cfg);
     ui->scanlines    = (uint8_t)(cfg->scanlines != 0u);
     ui->mode_132     = (uint8_t)(cfg->mode_132 != 0u);
     ui->cursor_blk   = (uint8_t)(cfg->cursor_blk != 0u);
@@ -216,6 +217,7 @@ void setup_ui_sync_to_ptcf(const setup_ui_t *ui, ptcf_config_t *cfg)
 {
     int s;
     cfg->palette    = (uint8_t)(ui->palette & 3u);
+    PTCF_VMODE_SET(cfg, ui->video_mode);
     cfg->scanlines  = ui->scanlines;
     cfg->mode_132   = ui->mode_132;
     cfg->cursor_blk = ui->cursor_blk;
@@ -272,7 +274,7 @@ static uint8_t page_item_count(setup_page_t page)
         case SETUP_PAGE_SESSIONS: return 6;
         case SETUP_PAGE_NETWORK:  return 6;
         case SETUP_PAGE_SNA_DLSW: return 2;
-        case SETUP_PAGE_DISPLAY:  return 6;
+        case SETUP_PAGE_DISPLAY:  return 7;
         case SETUP_PAGE_KEYBOARD: return 2;
         case SETUP_PAGE_PRINTER:  return 8;
         default:                  return 1;
@@ -466,6 +468,11 @@ void setup_ui_handle_key(setup_ui_t *ui, setup_key_t key)
         case SETUP_KEY_F10_SAVE:
             ui->save_req = 1u;
             return;
+        case SETUP_KEY_VIDEO_CYCLE:
+            if (ui->page == SETUP_PAGE_MAIN) {
+                ui->video_mode = (uint8_t)((ui->video_mode + 1u) & 3u);
+            }
+            return;
         case SETUP_KEY_ENTER:
         case SETUP_KEY_RIGHT:
         case SETUP_KEY_LEFT:
@@ -491,6 +498,7 @@ void setup_ui_handle_key(setup_ui_t *ui, setup_key_t key)
             case 3: ui->cursor_blk = (uint8_t)(ui->cursor_blk ^ 1); break;
             case 4: ui->keyclick   = (uint8_t)(ui->keyclick ^ 1); break;
             case 5: ui->debug_oia  = (uint8_t)(ui->debug_oia ^ 1); break;
+            case 6: ui->video_mode = (uint8_t)((ui->video_mode + (key == SETUP_KEY_LEFT ? 3u : 1u)) & 3u); break;
             default: break;
         }
     } else if (ui->page == SETUP_PAGE_KEYBOARD) {
@@ -619,6 +627,7 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
         "6. Printer Session (IBM-3812-1 / LPR)"
     };
     static const char *const pal_names[4]   = { "7-COLOR", "GREEN P39", "AMBER", "MONO WHITE" };
+    static const char *const vmode_names[4] = { "1440x800@60", "720x400@70", "1280x960@60", "640x480@60" };
     static const char *const cp_names[7]    = { "CP037", "CP1140", "CP500", "CP285", "CP273", "CP297", "CP1148" };
     static const char *const xport_names[4] = { "TN5250E", "TN5250S", "DLSW", "RAW LLC2" };
     int i;
@@ -637,6 +646,8 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
             uint8_t a = (ui->cursor_item == (uint8_t)i) ? ATTR_RI_TURQ : ATTR_GREEN;
             put_str(cells16, mmio32, 6 + i * 2, 10, a, main_items[i]);
         }
+        render_row_str(ui, cells16, mmio32, 19, -1, "Video Mode  :", vmode_names[ui->video_mode & 3u], ATTR_YELLOW);
+        put_str(cells16, mmio32, 19, 39, ATTR_WHITE, "(V=Cycle)");
     } else if (ui->page == SETUP_PAGE_DISPLAY) {
         put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Display Settings:");
         render_row_str(ui, cells16, mmio32,  6, 0, "Palette     :", pal_names[ui->palette & 3], ATTR_YELLOW);
@@ -645,6 +656,7 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
         render_row_str(ui, cells16, mmio32, 12, 3, "Cursor Style:", ui->cursor_blk ? "BLOCK" : "UNDERLINE", ATTR_YELLOW);
         render_row_str(ui, cells16, mmio32, 14, 4, "Keyclick    :", ui->keyclick ? "ON" : "OFF", ATTR_YELLOW);
         render_row_str(ui, cells16, mmio32, 16, 5, "Debug OIA   :", ui->debug_oia ? "ON" : "OFF", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 18, 6, "Video Mode  :", vmode_names[ui->video_mode & 3u], ATTR_YELLOW);
     } else if (ui->page == SETUP_PAGE_KEYBOARD) {
         put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Keyboard & Codepage Settings:");
         render_row_str(ui, cells16, mmio32, 6, 0, "Keyboard    :", ui->kbd_122 ? "IBM 122-KEY" : "PC 104-KEY", ATTR_YELLOW);
@@ -713,9 +725,8 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
     }
 
     if (ui->edit_active) {
-        put_str(cells16, mmio32, 21, 6, ATTR_WHITE, is_text_edit_field(ui)
-                ? "Type chars  Backspace=Del  Enter=Accept  Esc=Cancel"
-                : "Type digits/dot  Backspace=Del  Enter=Accept  Esc=Cancel");
+        put_str(cells16, mmio32, 21, 6, ATTR_WHITE, is_text_edit_field(ui) ? "Chars" : "Num/.");
+        put_str(cells16, mmio32, 21, 12, ATTR_WHITE, "Bksp=Del Enter=Accept Esc=Cancel");
     } else {
         put_str(cells16, mmio32, 21, 6, ATTR_WHITE, "Up/Down=Move  Enter/Left/Right=Change  F10=Save  F3/Esc=Back");
     }

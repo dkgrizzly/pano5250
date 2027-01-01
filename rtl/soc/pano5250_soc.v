@@ -32,6 +32,7 @@ module pano5250_soc #(
     parameter        ENABLE_LPDDR    = 0,
     parameter        VGA_640X480     = 0,
     parameter        VGA_1280X960    = 0,
+    parameter        ENABLE_MULTI_VMODE = 0,
     parameter [15:0] UART_DIV      = 16'd434,
     parameter [15:0] AUDIO_DIV  = 16'd16
 ) (
@@ -128,6 +129,7 @@ module pano5250_soc #(
     output wire        d0_hsync,
     output wire        d0_vsync,
     output wire        d0_de,
+    output wire [1:0]  d0_video_mode,
 
     // Display Head 1 (unused when NUM_HEADS == 1)
     output wire [7:0]  d1_r,
@@ -492,6 +494,7 @@ module pano5250_soc #(
 
     wire d0_is_cell = sel_disp0 && (mem_addr[15:14] != 2'b00);
     wire d0_is_csr  = sel_disp0 && (mem_addr[15:14] == 2'b00);
+    assign d0_video_mode = d0_ctrl[11:10];
 
     always @(posedge clk) begin
         if (rst) begin
@@ -523,10 +526,11 @@ module pano5250_soc #(
     wire pix_rst = pix_rst_sync[1];
 
     pano5250_display #(
-        .FONT_HEX     (FONT_HEX),
-        .VGA_640X480  (VGA_640X480),
-        .VGA_1280X960 (VGA_1280X960),
-        .CELL_AW      (CELL_AW)
+        .FONT_HEX           (FONT_HEX),
+        .VGA_640X480        (VGA_640X480),
+        .VGA_1280X960       (VGA_1280X960),
+        .ENABLE_MULTI_VMODE (ENABLE_MULTI_VMODE),
+        .CELL_AW            (CELL_AW)
     ) u_disp0 (
         .pix_clk      (pix_clk),
         .rst          (pix_rst),
@@ -535,6 +539,7 @@ module pano5250_soc #(
         .wr_addr      (mem_addr[13:2]),
         .wr_data      (mem_wdata[15:0]),
         .mode_timing  (d0_ctrl[0]),
+        .video_mode   (d0_ctrl[11:10]),
         .mode_132     (d0_ctrl[1]),
         .palette_sel  (d0_ctrl[3:2]),
         .scanline_en  (d0_ctrl[4]),
@@ -596,6 +601,7 @@ module pano5250_soc #(
                 .wr_addr      (mem_addr[13:2]),
                 .wr_data      (mem_wdata[15:0]),
                 .mode_timing  (d1_ctrl[0]),
+                .video_mode   (2'd0),
                 .mode_132     (d1_ctrl[1]),
                 .palette_sel  (d1_ctrl[3:2]),
                 .scanline_en  (d1_ctrl[4]),

@@ -62,6 +62,11 @@ typedef struct {
     uint32_t       crc32;
 } ptcf_config_t;
 
+#define PTCF_VMODE_GET(cfg)    (((cfg)->palette >> 2) & 3u)
+#define PTCF_VMODE_SET(cfg, m) do { \
+    (cfg)->palette = (uint8_t)(((cfg)->palette & 0xF3u) | (((uint8_t)(m) & 3u) << 2)); \
+} while (0)
+
 #define PTCF_PROF_132_GET(cfg, idx) (((cfg)->reserved >> ((idx) & 7u)) & 1u)
 #define PTCF_PROF_132_SET(cfg, idx, val) do { \
     uint8_t _b = (uint8_t)(1u << ((idx) & 7u)); \

@@ -97,6 +97,7 @@ module pano5250_g1_top #(
     wire        eth_rx_clk, eth_tx_clk, eth_txen_soc;
     wire        eth_mdio_o, eth_mdio_oe, eth_mdio_i;
     wire        idt_sclk_r, idt_data_r, idt_strobe_r, idt_done, pix_clk_sel;
+    wire [1:0]  d0_video_mode;
     wire [15:0] pix_ticks;
     wire        soc_uart_txd, soc_uart_rxd;
     wire [7:0]  eth_txd8;
@@ -168,12 +169,13 @@ module pano5250_g1_top #(
         .uhub_sda       (uhub_sda)
     );
 
-    // Autonomous IDT ICS307M-02LF configuration with closed-loop 108 MHz verify
+    // Autonomous IDT ICS307M-02LF configuration with runtime multi-mode switching
     g1_ics307_cfg u_ics307 (
         .clk        (sys_clk),
         .rst        (rst),
         .usb_locked (usb_dcm_locked),
         .pix_clk    (pix_clk),
+        .video_mode (d0_video_mode),
         .pix_sel    (pix_clk_sel),
         .sclk_r     (idt_sclk_r),
         .data_r     (idt_data_r),
@@ -264,9 +266,10 @@ module pano5250_g1_top #(
         .USE_ULPI_USB    (0),
         .USE_ISP1760_USB (1),
         .ENABLE_LPDDR    (1),
-        .VGA_640X480     (0),
-        .VGA_1280X960    (1),
-        .UART_DIV        (16'd217),
+        .VGA_640X480        (0),
+        .VGA_1280X960       (1),
+        .ENABLE_MULTI_VMODE (1),
+        .UART_DIV           (16'd217),
         .AUDIO_DIV       (16'd8)
     ) u_soc (
         .clk             (sys_clk),
@@ -344,6 +347,7 @@ module pano5250_g1_top #(
         .d0_hsync        (vga_hsync),
         .d0_vsync        (vga_vsync),
         .d0_de           (vga_blank_n),
+        .d0_video_mode   (d0_video_mode),
         .d1_r            (d1_r),
         .d1_g            (d1_g),
         .d1_b            (d1_b),

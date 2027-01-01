@@ -30,7 +30,8 @@ typedef enum {
     SETUP_KEY_ESC,
     SETUP_KEY_BACKSPACE,
     SETUP_KEY_F3_EXIT,
-    SETUP_KEY_F10_SAVE
+    SETUP_KEY_F10_SAVE,
+    SETUP_KEY_VIDEO_CYCLE
 } setup_key_t;
 
 typedef struct {
@@ -53,6 +54,7 @@ typedef struct {
     uint8_t      cursor_blk;  /* 0=underline, 1=block */
     uint8_t      keyclick;    /* 0/1 */
     uint8_t      debug_oia;   /* 0=3488 InfoWindow II OIA, 1=debug telemetry */
+    uint8_t      video_mode;  /* 0=1440x800, 1=720x400, 2=1280x960, 3=640x480 */
 
     /* Keyboard & codepage */
     uint8_t      kbd_122;     /* 0=104-key, 1=122-key */

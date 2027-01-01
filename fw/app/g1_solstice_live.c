@@ -113,10 +113,14 @@ static uint8_t         g_prev_btn       = 0u;
 static uint8_t         g_usb_ok         = 0u;
 static uint8_t         g_usb_slots      = 0u;
 static const char     *g_spd_str        = "NO-LK";
-static uint32_t        g_beat           = 0u;
-static uint32_t        g_frames_rx      = 0u;
-static uint32_t        g_frames_tx      = 0u;
-static uint32_t        g_crc_errs       = 0u;
+LPDDR_BSS static uint32_t g_beat;
+LPDDR_BSS static uint32_t g_frames_rx;
+LPDDR_BSS static uint32_t g_frames_tx;
+LPDDR_BSS static uint32_t g_crc_errs;
+LPDDR_BSS static uint8_t  g_spool_arp_ip[4];
+LPDDR_BSS static uint8_t  g_spool_mac[6];
+LPDDR_BSS static uint16_t g_pr_prev_len;
+LPDDR_BSS static uint32_t g_pr_last_rx_ms;
 static uint8_t         g_prev_crc_stick = 0u;
 static uint8_t         g_last_key       = 0u;
 static uint8_t         g_caps_lock      = 0u;
@@ -130,11 +134,7 @@ static uint32_t        g_ms_last_cyc    = 0u;
 static uint8_t         g_pr_status      = PR_ST_OFF;
 static uint8_t         g_spool_state    = SPOOL_IDLE;
 static uint8_t         g_spool_ticks    = 0u;
-static uint8_t         g_spool_arp_ip[4];
-static uint8_t         g_spool_mac[6];
 static int             g_spool_sock     = -1;
-static uint16_t        g_pr_prev_len    = 0u;
-static uint32_t        g_pr_last_rx_ms  = 0u;
 
 static void uart_putc(char c)
 {
@@ -448,6 +448,8 @@ static void clear_screen_grid(uint8_t is_132, uint8_t attr)
     for (i = 0; i < total; i++) ram[i] = CELL(attr, ' ');
 }
 
+static void apply_ui_settings(void);
+
 COLD_TEXT static void render_post_screen(void)
 {
     static const char *const logo[8] = {
@@ -463,10 +465,7 @@ COLD_TEXT static void render_post_screen(void)
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
     int r, c;
 
-    g_disp_mode_132 = 0u;
-    DISP_CTRL(DISP0_BASE) = DISP_CTRL_OIA_RULE |
-                            ((uint32_t)(g_ui.palette & 3u) << DISP_CTRL_PAL_SHIFT) |
-                            (g_ui.scanlines ? DISP_CTRL_SCANLINE : 0u);
+    apply_ui_settings();
     DISP_MOUSE(DISP0_BASE) = 0u;
     clear_screen_grid(0u, A_GREEN);
 
@@ -593,10 +592,12 @@ __attribute__((noinline)) static void render_oia(void)
 static void apply_ui_settings(void)
 {
     uint8_t want_132 = (uint8_t)((!g_in_setup && !g_in_post) ? (g_ds[g_active_sess].mode_132 != 0u) : 0u);
+    uint8_t eff_vmode = want_132 ? DISP_VMODE_1280X960 : (uint8_t)(g_ui.video_mode & 3u);
     uint32_t ctrl = DISP_CTRL_OIA_RULE |
                     (want_132 ? DISP_CTRL_MODE_132 : 0u) |
                     ((!g_in_setup && !g_in_post) ? DISP_CTRL_CURSOR_EN : 0u) |
                     ((uint32_t)(g_ui.palette & 3u) << DISP_CTRL_PAL_SHIFT) |
+                    ((uint32_t)eff_vmode << DISP_CTRL_VMODE_SHIFT) |
                     (g_ui.scanlines ? DISP_CTRL_SCANLINE : 0u) |
                     (g_ui.cursor_blk ? DISP_CTRL_CURSOR_BLK : 0u);
     int i;
@@ -663,7 +664,7 @@ static void render_setup_screen(void)
     g_ui.dirty = 0u;
 }
 
-static void enter_setup_mode(void)
+COLD_TEXT static void enter_setup_mode(void)
 {
     g_in_post  = 0u;
     g_in_setup = 1u;
@@ -739,8 +740,9 @@ COLD_TEXT static void apply_profile_changes(void)
     g_pr_status = g_pr_sess.wanted ? PR_ST_WAIT : PR_ST_OFF;
 }
 
-static void exit_setup_mode(void)
+COLD_TEXT static void exit_setup_mode(void)
 {
+    g_in_post  = 0u;
     g_in_setup = 0u;
     g_ui.edit_active = 0u;
     g_ui.exit_req = 0u;
@@ -819,6 +821,13 @@ static void dispatch_key_event(pano5250_key_event_t ev)
         sync_mouse_hw();
     }
 #endif
+    if (g_in_post == 2u) {
+        if (!(ev.kind == KEY_ACT_AID && ev.value == AID_PF1)) {
+            g_in_post = 0u;
+            render_setup_screen();
+        }
+        return;
+    }
     if (ev.kind == KEY_ACT_SETUP) {
         if (g_in_setup) exit_setup_mode();
         else enter_setup_mode();
@@ -845,6 +854,11 @@ static void dispatch_key_event(pano5250_key_event_t ev)
         else if (ev.kind == KEY_ACT_RIGHT) sk = SETUP_KEY_RIGHT;
         else if (ev.kind == KEY_ACT_BACKSPACE || ev.kind == KEY_ACT_ATTN) sk = SETUP_KEY_ESC;
         else if (ev.kind == KEY_ACT_AID && ev.value == AID_ENTER) sk = SETUP_KEY_ENTER;
+        else if (ev.kind == KEY_ACT_AID && ev.value == AID_PF1) {
+            g_in_post = 2u;
+            render_post_screen();
+            return;
+        }
         else if (ev.kind == KEY_ACT_AID && ev.value == (uint8_t)(AID_PF1 + 2u)) sk = SETUP_KEY_F3_EXIT;
         else if (ev.kind == KEY_ACT_AID && ev.value == (uint8_t)(AID_PF1 + 9u)) sk = SETUP_KEY_F10_SAVE;
         else if (ev.kind == KEY_ACT_CHAR) {
@@ -852,6 +866,8 @@ static void dispatch_key_event(pano5250_key_event_t ev)
                 sk = SETUP_KEY_ENTER;
             } else if (ev.value == 'q' || ev.value == 'Q') {
                 sk = SETUP_KEY_ESC;
+            } else if ((ev.value == 'v' || ev.value == 'V') && g_ui.page == SETUP_PAGE_MAIN) {
+                sk = SETUP_KEY_VIDEO_CYCLE;
             } else if (ev.value >= '1' && ev.value <= '6' && g_ui.page == SETUP_PAGE_MAIN) {
                 g_ui.cursor_item = (uint8_t)(ev.value - '1');
                 sk = SETUP_KEY_ENTER;
@@ -1450,7 +1466,7 @@ int main(void)
         uint32_t now = TIMER_CYCLES_LO;
         uint32_t ms = timer_ms();
 
-        if (g_in_post && (uint32_t)(ms - post_t0) >= POST_DURATION_MS) {
+        if (g_in_post == 1u && (uint32_t)(ms - post_t0) >= POST_DURATION_MS) {
             g_in_post = 0u;
             repaint_active();
         }

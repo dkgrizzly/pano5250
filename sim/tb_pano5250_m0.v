@@ -38,6 +38,7 @@ module tb_pano5250_m0;
         .wr_addr      (wr_addr),
         .wr_data      (wr_data),
         .mode_timing  (mode_timing),
+        .video_mode   (2'd0),
         .mode_132     (mode_132),
         .palette_sel  (palette_sel),
         .scanline_en  (scanline_en),

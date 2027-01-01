@@ -177,6 +177,11 @@ test-dhcp-broker: dirs
 		fw/net/net_stack.c fw/net/dhcp_broker.c tests/test_dhcp_broker.c -o $(BUILD_DIR)/test_dhcp_broker
 	$(BUILD_DIR)/test_dhcp_broker
 
+test-g1-vmodes-rtl: $(FONT_HEX)
+	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_vmodes.vvp \
+		$(VIDEO_RTL) rtl/boards/g1_ics307_cfg.v sim/tb_pano5250_vmodes.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_vmodes.vvp
+
 test-g1-lpddr-rtl: dirs
 	$(IVERILOG) -g2001 -DSIMULATION -o $(BUILD_DIR)/tb_pano5250_g1_lpddr.vvp \
 		rtl/mem/lpddr_phy_s3e.v rtl/mem/lpddr_ctrl.v sim/models/lpddr_model.v sim/tb_pano5250_g1_lpddr.v

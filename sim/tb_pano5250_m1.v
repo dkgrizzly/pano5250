@@ -68,6 +68,7 @@ module tb_pano5250_m1;
         .d0_hsync   (d0_hs),
         .d0_vsync   (d0_vs),
         .d0_de      (d0_de),
+        .d0_video_mode (),
         .d1_r       (d1_r),
         .d1_g       (d1_g),
         .d1_b       (d1_b),

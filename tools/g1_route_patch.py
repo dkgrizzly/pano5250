@@ -1088,6 +1088,7 @@ def main() -> int:
             blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BX0 ,\s*\n", "", blk_sr)
             blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BX1 ,\s*\n", "", blk_sr2)
             blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BY0 ,\s*\n", "", blk_sr2)
+            blk_sr2 = re.sub(r"  pip CLB_X1Y54 [^,\n]+ -> BY2 ,\s*\n", "", blk_sr2)
             blk_sr2 = re.sub(r"  pip LIOIS_BRK_X0Y54 [^,\n]+ -> E2BEG\d+ ,\s*\n", "", blk_sr2)
             extra_seeds: tuple[tuple[int, int, str], ...] = ()
             head_pips: tuple[str, ...] = ()

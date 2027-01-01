@@ -258,6 +258,9 @@ module pano5250_g2_top #(
         .d0_hsync     (d0_hs),
         .d0_vsync     (d0_vs),
         .d0_de        (d0_de),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .d0_video_mode (),
+        /* verilator lint_on PINCONNECTEMPTY */
         .d1_r         (d1_r),
         .d1_g         (d1_g),
         .d1_b         (d1_b),

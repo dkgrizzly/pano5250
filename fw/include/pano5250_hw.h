@@ -29,6 +29,11 @@
 #define DISP_CTRL_CURSOR_EN    (1u << 7)
 #define DISP_CTRL_CURSOR_BLK   (1u << 8)
 #define DISP_CTRL_CURSOR_BLINK (1u << 9)
+#define DISP_CTRL_VMODE_SHIFT  10u
+#define DISP_VMODE_1440X800    0u
+#define DISP_VMODE_720X400     1u
+#define DISP_VMODE_1280X960    2u
+#define DISP_VMODE_640X480     3u
 
 /* UART */
 #define UART_BASE           0x20000000u

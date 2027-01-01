@@ -178,6 +178,63 @@ int main(void)
         fails++;
     }
 
+    /* Main Menu: V cycles video modes 0 -> 1 -> 2 -> 3 -> 0 */
+    setup_ui_handle_key(&ui, SETUP_KEY_ESC);
+    setup_ui_handle_key(&ui, SETUP_KEY_VIDEO_CYCLE);
+    setup_ui_render(&ui, cells);
+    if (ui.video_mode != 1u || !find_text(cells, 19, "720x400@70")) {
+        fprintf(stderr, "FAIL: video mode cycle to 720x400@70 failed\n");
+        fails++;
+    }
+    setup_ui_handle_key(&ui, SETUP_KEY_VIDEO_CYCLE);
+    setup_ui_render(&ui, cells);
+    if (ui.video_mode != 2u || !find_text(cells, 19, "1280x960@60")) {
+        fprintf(stderr, "FAIL: video mode cycle to 1280x960@60 failed\n");
+        fails++;
+    }
+    setup_ui_handle_key(&ui, SETUP_KEY_VIDEO_CYCLE);
+    setup_ui_render(&ui, cells);
+    if (ui.video_mode != 3u || !find_text(cells, 19, "640x480@60")) {
+        fprintf(stderr, "FAIL: video mode cycle to 640x480@60 failed\n");
+        fails++;
+    }
+    setup_ui_handle_key(&ui, SETUP_KEY_VIDEO_CYCLE);
+    setup_ui_render(&ui, cells);
+    if (ui.video_mode != 0u || !find_text(cells, 19, "1440x800@60")) {
+        fprintf(stderr, "FAIL: video mode cycle wrap to 1440x800@60 failed\n");
+        fails++;
+    }
+
+    /* Display page item 6: select video mode and verify PTCF serialization preserves palette */
+    for (i = 0; i < 3; i++) setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* Display page */
+    for (i = 0; i < 6; i++) setup_ui_handle_key(&ui, SETUP_KEY_DOWN); /* Video Mode */
+    setup_ui_handle_key(&ui, SETUP_KEY_LEFT); /* 0 -> 3 (640x480@60) */
+    setup_ui_render(&ui, cells);
+    if (ui.video_mode != 3u || !find_text(cells, 18, "640x480@60")) {
+        fprintf(stderr, "FAIL: display page video mode edit failed\n");
+        fails++;
+    }
+    {
+        uint8_t buf[sizeof(ptcf_config_t)];
+        ptcf_config_t cfg_rt;
+        setup_ui_t ui_rt;
+        setup_ui_sync_to_ptcf(&ui, &cfg);
+        if (ptcf_serialize(&cfg, buf, sizeof(buf)) != sizeof(buf) ||
+            ptcf_deserialize(&cfg_rt, buf, sizeof(buf)) != 0) {
+            fprintf(stderr, "FAIL: PTCF serialize/deserialize failed for video mode\n");
+            fails++;
+        } else {
+            setup_ui_init(&ui_rt);
+            setup_ui_sync_from_ptcf(&ui_rt, &cfg_rt);
+            if (ui_rt.video_mode != 3u || ui_rt.palette != ui.palette) {
+                fprintf(stderr, "FAIL: video mode/palette PTCF round-trip mismatch (%u/%u vs %u/%u)\n",
+                        ui_rt.video_mode, ui_rt.palette, ui.video_mode, ui.palette);
+                fails++;
+            }
+        }
+    }
+
     printf("Pano5250 M2 Setup UI test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }
