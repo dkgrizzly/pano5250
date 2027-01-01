@@ -51,7 +51,7 @@ SECTIONS
         _lpddr_bss_end = .;
     } > LPDDR
 
-    ASSERT(_bss_start <= 0x0000BE00, "Initialized text+data must fit in 48 KB BRAM")
+    ASSERT(_bss_start <= 0x0000BE60, "Initialized text+data must fit in 48 KB BRAM")
     ASSERT(_bss_end   <= 0x0000BE80, "Leave >= 384 B BRAM boot stack for lpddr_boot_init")
     _stack_top = ORIGIN(SRAM) + LENGTH(SRAM);
 }

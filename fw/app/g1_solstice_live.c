@@ -610,25 +610,86 @@ static void apply_ui_settings(void)
     sync_mouse_hw();
 }
 
-static void flush_5250_screen(void)
+__attribute__((noinline)) static void flush_5250_screen(void)
 {
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
     ds5250_t *ds = &g_ds[g_active_sess];
     uint8_t want_132 = (uint8_t)(ds->mode_132 != 0u);
-    uint16_t i, total;
+    uint8_t rows, cols, win_active, wr0, wc0, wr1, wc1, btn_count, err_active;
+    pano5250_cp_t cp;
+    uint16_t i, total, max_total;
 
     if (want_132 != g_disp_mode_132) {
         apply_ui_settings();
         clear_screen_grid(g_disp_mode_132, A_GREEN);
     }
-    total = (uint16_t)(ds->rows * ds->cols);
-    if (total > (uint16_t)(g_disp_mode_132 ? (27u * 132u) : (24u * 80u))) {
-        total = (uint16_t)(g_disp_mode_132 ? (27u * 132u) : (24u * 80u));
-    }
+    rows       = ds->rows;
+    cols       = ds->cols;
+    cp         = ds->codepage;
+    win_active = ds->win_active;
+    wr0        = ds->win_r0;
+    wc0        = ds->win_c0;
+    wr1        = ds->win_r1;
+    wc1        = ds->win_c1;
+    btn_count  = ds->btn_count;
+    err_active = ds->err_active;
+
+    total = (uint16_t)((uint16_t)rows * cols);
+    max_total = (uint16_t)(g_disp_mode_132 ? (27u * 132u) : (24u * 80u));
+    if (total > max_total) total = max_total;
     for (i = 0u; i < total; i++) {
-        uint8_t g = pano5250_ebcdic_to_glyph(ds->codepage, ds->ebcdic[i]);
-        ram[i] = ((uint32_t)ds->attr[i] << 8) | g;
+        ram[i] = ((uint32_t)ds->attr[i] << 8) | pano5250_ebcdic_to_glyph(cp, ds->ebcdic[i]);
     }
+
+    /* Overlay ENPTUI WDSF window border */
+    if (win_active && wr0 < wr1 && wc0 < wc1 && wr1 < rows && wc1 < cols) {
+        volatile uint32_t *top = ram + (uint16_t)wr0 * cols;
+        volatile uint32_t *bot = ram + (uint16_t)wr1 * cols;
+        volatile uint32_t *rp  = top + cols;
+        uint8_t r, c;
+        top[wc0] = CELL(A_BLUE, 0x82u);
+        top[wc1] = CELL(A_BLUE, 0x83u);
+        bot[wc0] = CELL(A_BLUE, 0x84u);
+        bot[wc1] = CELL(A_BLUE, 0x85u);
+        for (c = (uint8_t)(wc0 + 1u); c < wc1; c++) {
+            top[c] = CELL(A_BLUE, 0x80u);
+            bot[c] = CELL(A_BLUE, 0x80u);
+        }
+        for (r = (uint8_t)(wr0 + 1u); r < wr1; r++, rp += cols) {
+            rp[wc0] = CELL(A_BLUE, 0x81u);
+            rp[wc1] = CELL(A_BLUE, 0x81u);
+        }
+    }
+
+    /* Overlay ENPTUI pushbuttons */
+    {
+        uint8_t bi;
+        for (bi = 0u; bi < btn_count; bi++) {
+            const ds5250_btn_t *bt = &ds->buttons[bi];
+            uint8_t brow = bt->row;
+            uint8_t col  = bt->col_start;
+            uint8_t cend = bt->col_end;
+            uint8_t act  = bt->active;
+            if (act && brow < rows) {
+                volatile uint32_t *bp = ram + (uint16_t)brow * cols;
+                uint8_t li = 0u;
+                while (col <= cend && col < cols) {
+                    uint8_t ch = (bt->label[li] != '\0') ? (uint8_t)bt->label[li++] : ' ';
+                    bp[col++] = CELL(A_TURQ | A_RI, ch);
+                }
+            }
+        }
+    }
+
+    /* Error line on bottom data row if active */
+    if (err_active) {
+        volatile uint32_t *ep = ram + (uint16_t)(rows - 1u) * cols;
+        uint8_t c, lim = (cols < 80u) ? cols : 80u;
+        for (c = 0u; c < lim; c++) {
+            ep[c] = CELL(A_RED | A_RI, pano5250_ebcdic_to_glyph(cp, ds->err_line[c]));
+        }
+    }
+
     DISP_CURSOR(DISP0_BASE) = ((uint32_t)ds->cur_col << 8) | (uint32_t)ds->cur_row;
     render_oia();
 }
@@ -1426,7 +1487,7 @@ int main(void)
                    g_cfg.profiles[PR_SESS_IDX].print_mode ? PRINT_MODE_RAW_9100 : PRINT_MODE_LPR_515,
                    g_cfg.profiles[PR_SESS_IDX].print_queue, sock_tx_cb, &g_spool_sock);
 
-    setup_ui_init(&g_ui);
+    g_ui.dirty = 1u;
     setup_ui_sync_from_ptcf(&g_ui, &g_cfg);
 #ifndef HID_NO_MOUSE
     pano5250_mouse_init(&g_mouse);

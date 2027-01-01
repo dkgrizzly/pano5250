@@ -42,6 +42,9 @@
 #define ISP_CFG_BUF_BYTES 512
 #endif
 static isp_usb_log_fn_t g_log = 0;
+#ifdef G1_LPDDR_BOOT
+__attribute__((section(".lpddr_bss")))
+#endif
 static uint8_t g_cfg_buf[ISP_CFG_BUF_BYTES];
 static uint8_t g_int_err_log = 0u;
 static uint8_t g_int_ok_log = 0u;
