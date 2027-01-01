@@ -68,6 +68,7 @@ G1_LIVE_FW_SRCS := \
 	fw/net/net_stack.c \
 	fw/net/dhcp_broker.c \
 	fw/ds5250/ds5250.c \
+	fw/print/scs_print.c \
 	fw/tn5250/tn5250.c \
 	fw/app/g1_solstice_live.c
 
@@ -86,7 +87,7 @@ H2_FW_SRCS := \
 BOARD_G2_RTL := rtl/boards/ch7301c_init.v rtl/boards/g2_clk_dvi.v
 BOARD_G1_RTL := rtl/boards/g1_ics307_cfg.v rtl/boards/g1_clk_vga.v
 G2_RTL := $(SOC_RTL) $(BOARD_G2_RTL) rtl/top/pano5250_g2_top.v
-G1_RTL := $(SOC_RTL) $(BOARD_G1_RTL) rtl/top/pano5250_g1_top.v
+G1_RTL := $(SOC_RTL) rtl/mem/lpddr_phy_s3e.v rtl/mem/lpddr_ctrl.v $(BOARD_G1_RTL) rtl/top/pano5250_g1_top.v
 
 APP_SRCS := \
 	fw/boot/start.S \
@@ -157,24 +158,29 @@ fw-g1-live: dirs
 		-Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
 		-ffunction-sections -fdata-sections -Wl,--gc-sections \
 		-Wl,-u,memcpy -Wl,-u,memset -Wl,-u,memmove -Wl,-u,memcmp \
-		-DNET_MAX_SOCKETS=1 -DNET_TCP_RX_BUF=1536 -DDS5250_MAX_ROWS=24 -DDS5250_MAX_COLS=80 \
-		-DTN5250_NO_PRINTER -DTN5250_RX_RECORD_SIZE=1792 -DTN5250_TX_BUF_SIZE=512 \
-		-DDS5250_NO_SAVE_BUF -DDS5250_MAX_FIELDS=16 -DDS5250_MAX_BTNS=4 \
-		-DSETUP_UI_MMIO_ONLY -DISP_CFG_BUF_BYTES=256 \
+		-DNET_MAX_SOCKETS=8 -DNET_TCP_RX_BUF=4096 -DDS5250_MAX_ROWS=27 -DDS5250_MAX_COLS=132 \
+		-DTN5250_RX_RECORD_SIZE=4096 -DTN5250_TX_BUF_SIZE=2048 \
+		-DDS5250_MAX_FIELDS=64 -DDS5250_MAX_BTNS=16 \
+		-DSETUP_UI_MMIO_ONLY -DISP_CFG_BUF_BYTES=256 -DG1_LPDDR_BOOT -Wl,-u,lpddr_boot_init \
 		-DHID_MAX_REPORTS=4 -DHID_MAX_SLOTS=4 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT \
-		-Ifw/include -Ifw/usb -T fw/boot/link_g1_60k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
+		-Ifw/include -Ifw/usb -T fw/boot/link_g1_lpddr.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
 	riscv64-unknown-elf-size $(BUILD_DIR)/fw_g1_live.elf
 	$(RV_OBJCPY) -O binary -j .text -j .data $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live.bin
-	$(RV_OBJCPY) -O binary -j .rodata $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live_rom.bin
+	$(RV_OBJCPY) -O binary -j .rotext -j .rodata $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live_rom.bin
 	@ls -lh $(BUILD_DIR)/fw_g1_live.bin $(BUILD_DIR)/fw_g1_live_rom.bin
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HEX) --words 8192 --slice
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live.bin -o $(FW_G1_LIVE_HI_HEX) --skip-words 8192 --words 4096 --slice
-	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live_rom.bin -o $(FW_G1_LIVE_ROM_HEX) --words 1024
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g1_live_rom.bin -o $(FW_G1_LIVE_ROM_HEX) --words 2048
 
 test-dhcp-broker: dirs
 	$(HOST_CC) -Wall -Wextra -Werror -std=c11 -Ifw/include \
 		fw/net/net_stack.c fw/net/dhcp_broker.c tests/test_dhcp_broker.c -o $(BUILD_DIR)/test_dhcp_broker
 	$(BUILD_DIR)/test_dhcp_broker
+
+test-g1-lpddr-rtl: dirs
+	$(IVERILOG) -g2001 -DSIMULATION -o $(BUILD_DIR)/tb_pano5250_g1_lpddr.vvp \
+		rtl/mem/lpddr_phy_s3e.v rtl/mem/lpddr_ctrl.v sim/models/lpddr_model.v sim/tb_pano5250_g1_lpddr.v
+	$(VVP) $(BUILD_DIR)/tb_pano5250_g1_lpddr.vvp
 
 test-g1-usb-rtl: dirs
 	$(IVERILOG) -g2001 -o $(BUILD_DIR)/tb_pano5250_g1_usb.vvp rtl/periph/pano5250_isp1760_bridge.v sim/tb_pano5250_g1_usb.v
@@ -327,8 +333,8 @@ ise-g1:
 	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
 	cd $(BUILD_DIR)/ise_g1 && \
 	ngdbuild -aul -p $(G1_PART) -uc ../../constraints/pano_g1.ucf pano5250_g1.edif pano5250_g1.ngd && \
-	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 2 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
-	par -ol high -xe n -t 2 -w pano5250_g1_map.ncd pano5250_g1.ncd pano5250_g1.pcf && \
+	map -p $(G1_PART) -timing -ol high -xe n -register_duplication on -pr b -t 7 -w -o pano5250_g1_map.ncd pano5250_g1.ngd pano5250_g1.pcf && \
+	par -ol high -xe n -t 7 -w pano5250_g1_map.ncd pano5250_g1.ncd pano5250_g1.pcf && \
 	$(PYTHON) ../../tools/g1_route_patch.py pano5250_g1.ncd pano5250_g1.pcf pano5250_g1.ncd && \
 	trce -v 3 -s 5 -n 5 -fastpaths pano5250_g1.ncd pano5250_g1.pcf -o pano5250_g1.twr && \
 	bitgen -w -g Binary:Yes -g StartupClk:Cclk pano5250_g1.ncd pano5250_g1.bit pano5250_g1.pcf && \

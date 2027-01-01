@@ -183,5 +183,69 @@ module FDPE #(
         else if (CE) Q <= D;
     end
 endmodule
+
+module FDRE #(
+    parameter INIT = 1'b0
+) (
+    input  wire C,
+    input  wire CE,
+    input  wire R,
+    input  wire D,
+    output reg  Q
+);
+    initial Q = INIT;
+    always @(posedge C) begin
+        if (R)       Q <= 1'b0;
+        else if (CE) Q <= D;
+    end
+endmodule
+
+module FDSE #(
+    parameter INIT = 1'b1
+) (
+    input  wire C,
+    input  wire CE,
+    input  wire S,
+    input  wire D,
+    output reg  Q
+);
+    initial Q = INIT;
+    always @(posedge C) begin
+        if (S)       Q <= 1'b1;
+        else if (CE) Q <= D;
+    end
+endmodule
+
+module FDRE_1 #(
+    parameter INIT = 1'b0
+) (
+    input  wire C,
+    input  wire CE,
+    input  wire R,
+    input  wire D,
+    output reg  Q
+);
+    initial Q = INIT;
+    always @(negedge C) begin
+        if (R)       Q <= 1'b0;
+        else if (CE) Q <= D;
+    end
+endmodule
+
+module FDSE_1 #(
+    parameter INIT = 1'b1
+) (
+    input  wire C,
+    input  wire CE,
+    input  wire S,
+    input  wire D,
+    output reg  Q
+);
+    initial Q = INIT;
+    always @(negedge C) begin
+        if (S)       Q <= 1'b1;
+        else if (CE) Q <= D;
+    end
+endmodule
 /* verilator lint_on UNUSEDPARAM */
 /* verilator lint_on DECLFILENAME */

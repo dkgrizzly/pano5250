@@ -35,7 +35,8 @@ typedef enum {
     KEY_ACT_ATTN,
     KEY_ACT_SYSREQ,
     KEY_ACT_SETUP,
-    KEY_ACT_SESS_JUMP
+    KEY_ACT_SESS_JUMP,
+    KEY_ACT_SESS_NEXT
 } pano5250_key_kind_t;
 
 /* IBM 5250 AID byte constants */

@@ -14,6 +14,16 @@
 #define NET_TCP_RX_BUF 2048
 #endif
 
+#ifndef NET_ARP_CACHE_SIZE
+#define NET_ARP_CACHE_SIZE 8
+#endif
+
+typedef struct {
+    uint8_t ip[4];
+    uint8_t mac[6];
+    uint8_t valid;
+} net_arp_entry_t;
+
 typedef int (*net_tx_frame_fn)(void *ctx, const uint8_t *frame, uint16_t len);
 typedef void (*net_raw_l2_rx_fn)(void *ctx, const uint8_t src_mac[6],
                                  const uint8_t dst_mac[6], uint16_t len_field,
@@ -58,6 +68,8 @@ typedef struct {
     void            *raw_l2_ctx;
     net_udp_rx_fn    udp_cb;
     void            *udp_ctx;
+    net_arp_entry_t  arp_cache[NET_ARP_CACHE_SIZE];
+    uint8_t          arp_next;
     net_tcp_sock_t   sockets[NET_MAX_SOCKETS];
     uint8_t          tx_frame[1514];
     uint32_t         rx_arp_count;
@@ -69,6 +81,7 @@ void net_init(net_stack_t *ns, const uint8_t mac[6], const uint8_t ip[4],
               net_tx_frame_fn tx_fn, void *tx_ctx);
 void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len);
 int net_tx_arp_request(net_stack_t *ns, const uint8_t target_ip[4]);
+int net_arp_lookup(const net_stack_t *ns, const uint8_t ip[4], uint8_t mac_out[6]);
 void net_next_hop(const net_stack_t *ns, const uint8_t dst_ip[4], uint8_t hop_out[4]);
 int net_tx_raw_l2(net_stack_t *ns, const uint8_t dst_mac[6],
                   const uint8_t *payload, uint16_t pay_len);

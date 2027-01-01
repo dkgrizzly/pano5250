@@ -70,6 +70,19 @@ module pano5250_g1_top #(
     output wire        audio_scl,
     output wire        audio_sda,
 
+    // Mobile LPDDR SDRAM (MT46H8M32LFB5-6, 32 MB)
+    output wire        lpddr_ck_p,
+    output wire        lpddr_ck_n,
+    output wire        lpddr_cke,
+    output wire        lpddr_ras_n,
+    output wire        lpddr_cas_n,
+    output wire        lpddr_we_n,
+    output wire [1:0]  lpddr_ba,
+    output wire [11:0] lpddr_a,
+    output wire [3:0]  lpddr_dm,
+    inout  wire [31:0] lpddr_dq,
+    inout  wire [3:0]  lpddr_dqs,
+
     // VGA DAC output (TI THS8135)
     output wire        vga_clk,
     output wire        vga_blank_n,
@@ -80,7 +93,7 @@ module pano5250_g1_top #(
     output wire [7:0]  vga_b
 );
 
-    wire        sys_clk, pix_clk, dcm_locked, usb_dcm_locked, clk100_hb;
+    wire        sys_clk, clk_50, clk_100, pix_clk, dcm_locked, usb_dcm_locked, clk100_hb;
     wire        eth_rx_clk, eth_tx_clk, eth_txen_soc;
     wire        eth_mdio_o, eth_mdio_oe, eth_mdio_i;
     wire        idt_sclk_r, idt_data_r, idt_strobe_r, idt_done, pix_clk_sel;
@@ -108,6 +121,8 @@ module pano5250_g1_top #(
         .osc_clk        (osc_clk),
         .rst            (rst),
         .sys_clk        (sys_clk),
+        .clk_50_o       (clk_50),
+        .clk_100_o      (clk_100),
         .pix_clk        (pix_clk),
         .dcm_locked     (dcm_locked),
         .usb_dcm_locked (usb_dcm_locked),
@@ -190,6 +205,45 @@ module pano5250_g1_top #(
     wire uhub_reset_n_nc, ulpi_stp_nc, ulpi_data_t_nc;
     wire [7:0] ulpi_data_o_nc;
 
+    // 32 MB Mobile LPDDR controller (MT46H8M32LFB5-6 @ 50 MHz DDR / 25 MHz bus)
+    wire        lpddr_init_done, lpddr_req, lpddr_we, lpddr_rvalid, lpddr_ready;
+    wire [2:0]  lpddr_rd_tap;
+    wire [24:2] lpddr_addr;
+    wire [31:0] lpddr_wdata, lpddr_rdata;
+    wire [3:0]  lpddr_wstrb;
+
+    lpddr_ctrl #(
+        .SIM_FAST_INIT (0),
+        .ASYNC_BUS_CLK (0)
+    ) u_lpddr (
+        .clk_25        (sys_clk),
+        .rst_n         (!rst),
+        .clk_100       (clk_100),
+        .clk_50        (clk_50),
+        .rd_tap        (lpddr_rd_tap),
+        .mem_init_done (lpddr_init_done),
+        .mem_req       (lpddr_req),
+        .mem_we        (lpddr_we),
+        .mem_burst     (1'b0),
+        .mem_addr      (lpddr_addr),
+        .mem_wdata     (lpddr_wdata),
+        .mem_wstrb     (lpddr_wstrb),
+        .mem_rdata     (lpddr_rdata),
+        .mem_rvalid    (lpddr_rvalid),
+        .mem_ready     (lpddr_ready),
+        .lpddr_ck_p    (lpddr_ck_p),
+        .lpddr_ck_n    (lpddr_ck_n),
+        .lpddr_cke     (lpddr_cke),
+        .lpddr_ras_n   (lpddr_ras_n),
+        .lpddr_cas_n   (lpddr_cas_n),
+        .lpddr_we_n    (lpddr_we_n),
+        .lpddr_ba      (lpddr_ba),
+        .lpddr_a       (lpddr_a),
+        .lpddr_dm      (lpddr_dm),
+        .lpddr_dq      (lpddr_dq),
+        .lpddr_dqs     (lpddr_dqs)
+    );
+
     pano5250_soc #(
         .BOOT_HEX        (BOOT_HEX),
         .BOOT_HI_HEX     (BOOT_HI_HEX),
@@ -199,16 +253,17 @@ module pano5250_g1_top #(
         .SRAM_AW         (13),
         .SRAM_HI_WORDS   (4096),
         .SRAM_HI_AW      (12),
-        .SRAM_TOP_WORDS  (2048),
-        .SRAM_TOP_AW     (11),
-        .ROM_EX_WORDS    (1024),
-        .ROM_EX_AW       (10),
-        .CELL_AW         (11),
+        .SRAM_TOP_WORDS  (0),
+        .SRAM_TOP_AW     (1),
+        .ROM_EX_WORDS    (2048),
+        .ROM_EX_AW       (11),
+        .CELL_AW         (12),
         .NUM_HEADS       (1),
         .ENABLE_CRYPTO   (0),
         .USE_GMII_ETH    (1),
         .USE_ULPI_USB    (0),
         .USE_ISP1760_USB (1),
+        .ENABLE_LPDDR    (1),
         .VGA_640X480     (0),
         .VGA_1280X960    (1),
         .UART_DIV        (16'd217),
@@ -273,6 +328,16 @@ module pano5250_g1_top #(
         .eth_mdio_o      (eth_mdio_o),
         .eth_mdio_oe     (eth_mdio_oe),
         .eth_mdio_i      (eth_mdio_i),
+        .lpddr_init_done (lpddr_init_done),
+        .lpddr_rd_tap    (lpddr_rd_tap),
+        .lpddr_req       (lpddr_req),
+        .lpddr_we        (lpddr_we),
+        .lpddr_addr      (lpddr_addr),
+        .lpddr_wdata     (lpddr_wdata),
+        .lpddr_wstrb     (lpddr_wstrb),
+        .lpddr_rdata     (lpddr_rdata),
+        .lpddr_rvalid    (lpddr_rvalid),
+        .lpddr_ready     (lpddr_ready),
         .d0_r            (vga_r),
         .d0_g            (vga_g),
         .d0_b            (vga_b),

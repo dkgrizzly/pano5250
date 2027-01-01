@@ -131,6 +131,53 @@ int main(void)
         fails++;
     }
 
+    /* Multi-session edit: Session 2 -> 3477-FC + custom DevName */
+    setup_ui_handle_key(&ui, SETUP_KEY_ESC);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* Sessions page */
+    setup_ui_handle_key(&ui, SETUP_KEY_RIGHT); /* Session slot 1 -> 2 */
+    for (i = 0; i < 4; i++) setup_ui_handle_key(&ui, SETUP_KEY_DOWN); /* Device Name */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 10; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "wide02");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* Model */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* -> IBM-3477-FC */
+    setup_ui_render(&ui, cells);
+    if (!find_text(cells, 14, "WIDE02") || !find_text(cells, 16, "3477-FC")) {
+        fprintf(stderr, "FAIL: session 2 edit did not render\n");
+        fails++;
+    }
+
+    /* Printer page: enable, switch to RAW TCP 9100, set Printer IP & Queue */
+    setup_ui_handle_key(&ui, SETUP_KEY_ESC);
+    for (i = 0; i < 5; i++) setup_ui_handle_key(&ui, SETUP_KEY_DOWN);
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* Printer page */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* Enable printer */
+    for (i = 0; i < 4; i++) setup_ui_handle_key(&ui, SETUP_KEY_DOWN); /* Output Mode */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER); /* -> RAW TCP (9100) */
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* Printer IP */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 16; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "10.25.50.200");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* Printer Port */
+    setup_ui_handle_key(&ui, SETUP_KEY_DOWN);  /* LPR Queue */
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    for (i = 0; i < 8; i++) setup_ui_handle_key(&ui, SETUP_KEY_BACKSPACE);
+    type_str(&ui, "rawq");
+    setup_ui_handle_key(&ui, SETUP_KEY_ENTER);
+    setup_ui_sync_to_ptcf(&ui, &cfg);
+    if (strcmp(cfg.profiles[1].devname, "WIDE02") != 0 ||
+        PTCF_PROF_132_GET(&cfg, 1) != 1u ||
+        cfg.profiles[4].enabled != 1u ||
+        cfg.profiles[4].print_mode != 1u ||
+        cfg.profiles[4].print_port != 9100u ||
+        cfg.profiles[4].print_ip[3] != 200u ||
+        strcmp(cfg.profiles[4].print_queue, "rawq") != 0) {
+        fprintf(stderr, "FAIL: multi-session/printer PTCF sync mismatch\n");
+        fails++;
+    }
+
     printf("Pano5250 M2 Setup UI test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

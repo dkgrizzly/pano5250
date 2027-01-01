@@ -259,6 +259,34 @@ int net_tcp_close(net_stack_t *ns, int sock_id)
     return 0;
 }
 
+static void arp_cache_put(net_stack_t *ns, const uint8_t ip[4], const uint8_t mac[6])
+{
+    int i;
+    for (i = 0; i < NET_ARP_CACHE_SIZE; i++) {
+        if (ns->arp_cache[i].valid && memcmp(ns->arp_cache[i].ip, ip, 4) == 0) {
+            memcpy(ns->arp_cache[i].mac, mac, 6);
+            return;
+        }
+    }
+    i = (int)(ns->arp_next % NET_ARP_CACHE_SIZE);
+    memcpy(ns->arp_cache[i].ip, ip, 4);
+    memcpy(ns->arp_cache[i].mac, mac, 6);
+    ns->arp_cache[i].valid = 1u;
+    ns->arp_next = (uint8_t)((ns->arp_next + 1u) % NET_ARP_CACHE_SIZE);
+}
+
+int net_arp_lookup(const net_stack_t *ns, const uint8_t ip[4], uint8_t mac_out[6])
+{
+    int i;
+    for (i = 0; i < NET_ARP_CACHE_SIZE; i++) {
+        if (ns->arp_cache[i].valid && memcmp(ns->arp_cache[i].ip, ip, 4) == 0) {
+            if (mac_out) memcpy(mac_out, ns->arp_cache[i].mac, 6);
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static void handle_arp(net_stack_t *ns, const uint8_t *frame, uint16_t len)
 {
     uint16_t oper;
@@ -267,6 +295,7 @@ static void handle_arp(net_stack_t *ns, const uint8_t *frame, uint16_t len)
     ns->rx_arp_count++;
     if (oper == 1u && memcmp(frame + 38, ns->local_ip, 4) == 0 && ns->tx_fn) {
         uint8_t rep[42];
+        arp_cache_put(ns, frame + 28, frame + 22);
         memcpy(rep, frame + 6, 6);
         memcpy(rep + 6, ns->local_mac, 6);
         wr16be(rep + 12, 0x0806u);
@@ -284,6 +313,7 @@ static void handle_arp(net_stack_t *ns, const uint8_t *frame, uint16_t len)
         memcpy(ns->peer_mac, frame + 22, 6);
         memcpy(ns->peer_ip, frame + 28, 4);
         ns->peer_valid = 1u;
+        arp_cache_put(ns, frame + 28, frame + 22);
     }
 }
 
@@ -353,7 +383,8 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
             if (doff < 20u || doff > pay_len) return;
             for (i = 0; i < NET_MAX_SOCKETS; i++) {
                 net_tcp_sock_t *s = &ns->sockets[i];
-                if (s->state != TCP_CLOSED && s->local_port == dport && s->remote_port == sport) {
+                if (s->state != TCP_CLOSED && s->local_port == dport && s->remote_port == sport &&
+                    memcmp(s->remote_ip, ip + 12, 4) == 0) {
                     uint16_t dlen = (uint16_t)(pay_len - doff);
                     matched = 1;
                     if (flags & 0x04u) {

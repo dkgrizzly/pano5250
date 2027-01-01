@@ -51,6 +51,8 @@ int main(void)
     ev = pano5250_hid_translate(0, HID_MOD_LALT, 0x21u); /* Alt+4 -> Session 3 */
     check_eq("Alt+4 jump", ev.kind, KEY_ACT_SESS_JUMP);
     check_eq("Alt+4 idx",  ev.value, 3u);
+    ev = pano5250_hid_translate(0, HID_MOD_LALT, 0x0Du); /* Alt+J -> Next Session */
+    check_eq("Alt+J next", ev.kind, KEY_ACT_SESS_NEXT);
 
     /* IBM 122-key mappings */
     ev = pano5250_hid_translate(1, 0, 0x68u); /* F13 */

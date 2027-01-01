@@ -200,6 +200,50 @@ int main(void)
         }
     }
 
+    /* Multi-host ARP cache lookup */
+    {
+        const uint8_t ip2[4]   = {10, 0, 0, 99};
+        const uint8_t mac2[6]  = {0x02, 0x52, 0x50, 0x00, 0x00, 0x99};
+        uint8_t got_mac[6];
+        uint8_t arp_rep2[42];
+        memset(arp_rep2, 0, sizeof(arp_rep2));
+        memcpy(arp_rep2, my_mac, 6);
+        memcpy(arp_rep2 + 6, mac2, 6);
+        arp_rep2[12] = 0x08u; arp_rep2[13] = 0x06u;
+        arp_rep2[15] = 1u; arp_rep2[16] = 0x08u;
+        arp_rep2[18] = 6u; arp_rep2[19] = 4u;
+        arp_rep2[21] = 2u;
+        memcpy(arp_rep2 + 22, mac2, 6);
+        memcpy(arp_rep2 + 28, ip2, 4);
+        memcpy(arp_rep2 + 32, my_mac, 6);
+        memcpy(arp_rep2 + 38, my_ip, 4);
+        net_rx_frame(&ns, arp_rep2, sizeof(arp_rep2));
+        if (net_arp_lookup(&ns, peer_ip, got_mac) != 0 || memcmp(got_mac, peer_mac, 6) != 0 ||
+            net_arp_lookup(&ns, ip2, got_mac) != 0 || memcmp(got_mac, mac2, 6) != 0) {
+            fprintf(stderr, "FAIL: ARP cache multi-host lookup\n");
+            fails++;
+        }
+        /* TCP remote-IP demux: packet from ip2 must not hit peer_ip socket */
+        s = net_tcp_connect(&ns, peer_ip, peer_mac, 40005u, 23u);
+        if (s >= 0) {
+            uint8_t fake[54];
+            memset(fake, 0, sizeof(fake));
+            fake[12] = 0x08u; fake[14] = 0x45u;
+            fake[17] = 40u; fake[23] = 6u;
+            memcpy(fake + 26, ip2, 4);
+            memcpy(fake + 30, my_ip, 4);
+            fake[34] = 0; fake[35] = 23u;
+            fake[36] = 0x9C; fake[37] = 0x45; /* 40005 */
+            fake[46] = 0x50u; fake[47] = 0x04u; /* RST */
+            net_rx_frame(&ns, fake, sizeof(fake));
+            if (ns.sockets[s].state != TCP_SYN_SENT) {
+                fprintf(stderr, "FAIL: TCP demux matched wrong remote IP\n");
+                fails++;
+            }
+            (void)net_tcp_close(&ns, s);
+        }
+    }
+
     printf("Pano5250 M4 Net & PTCF test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

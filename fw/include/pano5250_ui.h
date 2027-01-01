@@ -70,21 +70,35 @@ typedef struct {
     uint8_t      live_gw[4];
     uint8_t      live_dns[4];
 
-    /* Session host target (fallback when DHCP Option 224 absent or static) */
+    /* Session host target (mirrored from sess[0] for callers that check top-level fields) */
     uint8_t      host_ip[4];
     uint16_t     host_port;
     uint8_t      broker_active;
     uint8_t      broker_ip[4];
     uint16_t     broker_port;
 
+    /* Per-session display profiles (0..3) */
+    uint8_t      sess_enabled[4];
+    uint8_t      sess_host_ip[4][4];
+    uint16_t     sess_host_port[4];
+    char         sess_devname[4][12];
+    uint8_t      sess_mode_132[4];
+
     /* SNA/DLSw options */
     uint8_t      pu_type;     /* 0=PU2.0 (XID0), 1=PU2.1 (XID3) */
     uint8_t      sap;         /* default 0x04 */
     uint16_t     max_btu;     /* 521 / 1033 / 2057 */
 
-    /* Printer options */
+    /* Background printer session & output options (profiles[4]) */
     uint8_t      print_mode;  /* 0=LPR 515, 1=Raw TCP 9100 */
-    uint8_t      active_sess; /* 0..7 */
+    uint8_t      pr_enabled;
+    uint8_t      pr_host_ip[4];
+    uint16_t     pr_host_port;
+    char         pr_devname[12];
+    uint8_t      pr_ip[4];
+    uint16_t     pr_port;
+    char         pr_queue[16];
+    uint8_t      active_sess; /* 0..3 selected on Sessions page */
 } setup_ui_t;
 
 void setup_ui_init(setup_ui_t *ui);

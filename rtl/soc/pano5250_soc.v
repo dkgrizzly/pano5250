@@ -29,6 +29,7 @@ module pano5250_soc #(
     parameter        USE_GMII_ETH    = 0,
     parameter        USE_ULPI_USB    = 0,
     parameter        USE_ISP1760_USB = 0,
+    parameter        ENABLE_LPDDR    = 0,
     parameter        VGA_640X480     = 0,
     parameter        VGA_1280X960    = 0,
     parameter [15:0] UART_DIV      = 16'd434,
@@ -108,6 +109,18 @@ module pano5250_soc #(
     output wire        eth_mdio_oe,
     input  wire        eth_mdio_i,
 
+    // Mobile LPDDR slave interface (G1)
+    input  wire        lpddr_init_done,
+    output wire [2:0]  lpddr_rd_tap,
+    output wire        lpddr_req,
+    output wire        lpddr_we,
+    output wire [24:2] lpddr_addr,
+    output wire [31:0] lpddr_wdata,
+    output wire [3:0]  lpddr_wstrb,
+    input  wire [31:0] lpddr_rdata,
+    input  wire        lpddr_rvalid,
+    input  wire        lpddr_ready,
+
     // Display Head 0
     output wire [7:0]  d0_r,
     output wire [7:0]  d0_g,
@@ -163,8 +176,10 @@ module pano5250_soc #(
     wire sel_audio  = mem_valid && (mem_addr[31:12] == 20'h20003);
     wire sel_eth    = mem_valid && (mem_addr[31:12] == 20'h20004);
     wire sel_crypto = mem_valid && (mem_addr[31:12] == 20'h20005) && (ENABLE_CRYPTO == 1);
-    wire sel_usb    = mem_valid && (mem_addr[31:12] == 20'h20006);
-    wire sel_isp    = mem_valid && (mem_addr[31:20] == 12'h300) && (USE_ISP1760_USB == 1);
+    wire sel_usb       = mem_valid && (mem_addr[31:12] == 20'h20006);
+    wire sel_lpddr_csr = mem_valid && (mem_addr[31:12] == 20'h20007) && (ENABLE_LPDDR == 1);
+    wire sel_isp       = mem_valid && (mem_addr[31:20] == 12'h300) && (USE_ISP1760_USB == 1);
+    wire sel_lpddr     = mem_valid && (mem_addr[31:25] == 7'b0100000) && (ENABLE_LPDDR == 1);
 
     // ------------------------------------------------------------------
     // 2. Synchronous BRAM SRAM (4 byte lanes for clean BRAM inference)
@@ -626,7 +641,107 @@ module pano5250_soc #(
     // ------------------------------------------------------------------
     // 5. Read data & ready mux
     // ------------------------------------------------------------------
-    assign mem_ready = sel_sram ? sram_ready_r : (sel_isp ? isp_ready : mem_valid);
+    wire [31:0] lpddr_csr_rdata;
+    wire [31:0] lpddr_bus_rdata;
+    wire        lpddr_done_w;
+
+    generate
+        if (ENABLE_LPDDR == 1) begin : gen_lpddr_bridge
+            localparam [1:0] L_IDLE = 2'd0;
+            localparam [1:0] L_REQ  = 2'd1;
+            localparam [1:0] L_WAIT = 2'd2;
+
+            reg [1:0]  l_state;
+            reg [2:0]  lpddr_tap_r;
+            reg        l_req_r;
+            reg        l_we_r;
+            reg [24:2] l_addr_r;
+            reg [31:0] l_wdata_r;
+            reg [3:0]  l_wstrb_r;
+            reg [31:0] l_rdata_r;
+            reg        l_done_r;
+
+            always @(posedge clk) begin
+                if (rst) begin
+                    l_state     <= L_IDLE;
+                    lpddr_tap_r <= 3'd4;
+                    l_req_r     <= 1'b0;
+                    l_we_r      <= 1'b0;
+                    l_addr_r    <= 23'd0;
+                    l_wdata_r   <= 32'd0;
+                    l_wstrb_r   <= 4'd0;
+                    l_rdata_r   <= 32'd0;
+                    l_done_r    <= 1'b0;
+                end else begin
+                    if (sel_lpddr_csr && mem_wstrb[0]) begin
+                        lpddr_tap_r <= mem_wdata[2:0];
+                    end
+
+                    if (l_done_r) begin
+                        l_done_r <= 1'b0;
+                    end
+
+                    case (l_state)
+                        L_IDLE: begin
+                            if (sel_lpddr && !l_done_r) begin
+                                l_we_r    <= bus_we;
+                                l_addr_r  <= mem_addr[24:2];
+                                l_wdata_r <= mem_wdata;
+                                l_wstrb_r <= mem_wstrb;
+                                l_req_r   <= 1'b1;
+                                l_state   <= L_REQ;
+                            end
+                        end
+                        L_REQ: begin
+                            if (lpddr_ready) begin
+                                l_req_r <= 1'b0;
+                                l_state <= L_WAIT;
+                            end
+                        end
+                        L_WAIT: begin
+                            if (!l_we_r) begin
+                                if (lpddr_rvalid) begin
+                                    l_rdata_r <= lpddr_rdata;
+                                    l_done_r  <= 1'b1;
+                                    l_state   <= L_IDLE;
+                                end
+                            end else if (lpddr_ready) begin
+                                l_done_r <= 1'b1;
+                                l_state  <= L_IDLE;
+                            end
+                        end
+                        default: begin
+                            l_req_r <= 1'b0;
+                            l_state <= L_IDLE;
+                        end
+                    endcase
+                end
+            end
+
+            assign lpddr_rd_tap    = lpddr_tap_r;
+            assign lpddr_req       = l_req_r;
+            assign lpddr_we        = l_we_r;
+            assign lpddr_addr      = l_addr_r;
+            assign lpddr_wdata     = l_wdata_r;
+            assign lpddr_wstrb     = l_wstrb_r;
+            assign lpddr_bus_rdata = l_rdata_r;
+            assign lpddr_done_w    = l_done_r;
+            assign lpddr_csr_rdata = {22'd0, lpddr_ready, lpddr_init_done, 5'd0, lpddr_tap_r};
+        end else begin : gen_no_lpddr
+            assign lpddr_rd_tap    = 3'd4;
+            assign lpddr_req       = 1'b0;
+            assign lpddr_we        = 1'b0;
+            assign lpddr_addr      = 23'd0;
+            assign lpddr_wdata     = 32'd0;
+            assign lpddr_wstrb     = 4'd0;
+            assign lpddr_bus_rdata = 32'd0;
+            assign lpddr_done_w    = 1'b1;
+            assign lpddr_csr_rdata = 32'd0;
+            wire _unused_lpddr = lpddr_init_done | |lpddr_rdata | lpddr_rvalid | lpddr_ready;
+        end
+    endgenerate
+
+    assign mem_ready = sel_sram ? sram_ready_r : (sel_isp ? isp_ready : (sel_lpddr ? lpddr_done_w : mem_valid));
 
     generate
         if (USE_ISP1760_USB == 1) begin : gen_usb_isp1760
@@ -690,6 +805,10 @@ module pano5250_soc #(
             mem_rdata = usb_rdata;
         else if (sel_isp)
             mem_rdata = isp_rdata;
+        else if (sel_lpddr_csr)
+            mem_rdata = lpddr_csr_rdata;
+        else if (sel_lpddr)
+            mem_rdata = lpddr_bus_rdata;
         else if (sel_disp0) begin
             case (mem_addr[4:2])
                 3'd0:    mem_rdata = d0_ctrl;

@@ -57,10 +57,17 @@ typedef struct {
     uint8_t        keyclick;
     uint8_t        debug_oia;
     uint8_t        cursor_blk;
-    uint8_t        reserved;
+    uint8_t        reserved; /* bitmask of per-profile 27x132 mode (bit i = profiles[i]) */
     ptcf_profile_t profiles[PTCF_MAX_PROFILES];
     uint32_t       crc32;
 } ptcf_config_t;
+
+#define PTCF_PROF_132_GET(cfg, idx) (((cfg)->reserved >> ((idx) & 7u)) & 1u)
+#define PTCF_PROF_132_SET(cfg, idx, val) do { \
+    uint8_t _b = (uint8_t)(1u << ((idx) & 7u)); \
+    if (val) (cfg)->reserved = (uint8_t)((cfg)->reserved | _b); \
+    else     (cfg)->reserved = (uint8_t)((cfg)->reserved & (uint8_t)~_b); \
+} while (0)
 
 uint32_t ptcf_crc32(const uint8_t *data, uint32_t len);
 void ptcf_set_defaults(ptcf_config_t *cfg);

@@ -240,6 +240,18 @@ module pano5250_g2_top #(
         .eth_mdio_o   (eth_mdio_o),
         .eth_mdio_oe  (eth_mdio_oe),
         .eth_mdio_i   (eth_mdio_i),
+        .lpddr_init_done (1'b0),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .lpddr_rd_tap    (),
+        .lpddr_req       (),
+        .lpddr_we        (),
+        .lpddr_addr      (),
+        .lpddr_wdata     (),
+        .lpddr_wstrb     (),
+        /* verilator lint_on PINCONNECTEMPTY */
+        .lpddr_rdata     (32'd0),
+        .lpddr_rvalid    (1'b0),
+        .lpddr_ready     (1'b0),
         .d0_r         (d0_r),
         .d0_g         (d0_g),
         .d0_b         (d0_b),

@@ -118,6 +118,15 @@
 /* NXP ISP1760BE 16-bit Async Parallel Host & SMSC USB2513 Hub (G1) */
 #define ISP_USB_BASE          0x30000000u
 #define USB_BRIDGE_CTRL       PANO5250_REG32(ISP_USB_BASE + 0x40000u)
+
+/* Mobile LPDDR Controller CSR & 32 MB Data Window (G1) */
+#define LPDDR_CSR_BASE        0x20007000u
+#define LPDDR_CSR             PANO5250_REG32(LPDDR_CSR_BASE + 0x00u)
+#define LPDDR_CSR_TAP_MASK    0x00000007u
+#define LPDDR_CSR_INIT_DONE   (1u << 8)
+#define LPDDR_CSR_READY       (1u << 9)
+#define LPDDR_BASE            0x40000000u
+#define LPDDR_SIZE            0x02000000u
 #define USB_BRIDGE_STAT       PANO5250_REG32(ISP_USB_BASE + 0x40004u)
 #define UHUB_I2C_OUT          PANO5250_REG32(ISP_USB_BASE + 0x40008u)
 #define USB_BRIDGE_DCM_LOCKED (1u << 0)

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Pano5250 — Pano Logic G1 Single-Head VGA + 10/100 MII TN5250 + DHCP/Broker */
+/* Pano5250 — Pano Logic G1 Single-Head VGA + 32 MB LPDDR Multi-Session TN5250 */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -12,10 +12,14 @@
 #include "pano5250_ebcdic.h"
 #include "pano5250_hid.h"
 #include "pano5250_ds5250.h"
+#include "pano5250_print.h"
 #include "pano5250_tn5250.h"
 #include "pano5250_ui.h"
 #include "../usb/isp1760_host.h"
 #include "../usb/hid_report.h"
+
+#define LPDDR_BSS __attribute__((section(".lpddr_bss")))
+#define COLD_TEXT __attribute__((noinline, section(".rotext")))
 
 #define CELL(attr, ch) ((uint32_t)(((uint32_t)(attr) << 8) | (uint8_t)(ch)))
 
@@ -28,50 +32,109 @@
 #define A_BLUE    0x06u
 #define A_RI      0x08u
 
-#define LOCAL_PORT       40525u
+#define NUM_DISP_SESS    4u
+#define PR_SESS_IDX      4u
+#define LOCAL_PORT_BASE  40525u
+#define PRINT_LOCAL_PORT 40600u
 #define POST_DURATION_MS 5000u
 #define MOUSE_TIMEOUT_MS 3000u
-#define DEV_NAME         "CON00"
 
-static ptcf_config_t   g_cfg;
-static net_stack_t     g_net;
-static dhcp_broker_t   g_dhcp;
-static ds5250_t        g_ds;
-static tn5250_client_t g_tn;
-static setup_ui_t      g_ui;
-static isp_usb_bus_t   g_usb;
-static hid_bus_mgr_t   g_hid;
+/* Connection stages for display & printer sessions */
+#define ST_IDLE          0u
+#define ST_BROKER_ARP    1u
+#define ST_BROKER_WAIT   2u
+#define ST_HOST_ARP      3u
+#define ST_TCP_CONN      4u
+#define ST_CONNECTED     5u
+
+/* Printer status indicator */
+#define PR_ST_OFF        0u
+#define PR_ST_WAIT       1u
+#define PR_ST_READY      2u
+#define PR_ST_BUSY       3u
+#define PR_ST_ERR        4u
+
+/* Outbound print spool state */
+#define SPOOL_IDLE       0u
+#define SPOOL_ARP        1u
+#define SPOOL_TCP_CONN   2u
+#define SPOOL_SENDING    3u
+
+typedef struct {
+    uint8_t  stage;
+    uint8_t  wanted;
+    uint8_t  stage_ticks;
+    uint8_t  syn_age;
+    uint8_t  broker_slot;
+    uint8_t  activity;
+    uint8_t  target_ip[4];
+    uint16_t target_port;
+    uint8_t  arp_target[4];
+    uint8_t  peer_mac[6];
+    uint8_t  use_opt224;
+    uint16_t local_port;
+    int      sock;
+    uint32_t last_gds;
+    uint32_t reconnect_seq;
+    char     dev_name[12];
+} sess_ctl_t;
+
+extern uint32_t _lpddr_bss_start[];
+extern uint32_t _lpddr_bss_end[];
+
+/* Large state in external 32 MB LPDDR (zeroed after calibration in main()) */
+LPDDR_BSS static ptcf_config_t   g_cfg;
+LPDDR_BSS static net_stack_t     g_net;
+LPDDR_BSS static dhcp_broker_t   g_dhcp;
+LPDDR_BSS static ds5250_t        g_ds[NUM_DISP_SESS];
+LPDDR_BSS static tn5250_client_t g_tn[NUM_DISP_SESS + 1u];
+LPDDR_BSS static scs_printer_t   g_pr;
+LPDDR_BSS static sess_ctl_t      g_sess[NUM_DISP_SESS];
+LPDDR_BSS static sess_ctl_t      g_pr_sess;
+LPDDR_BSS static setup_ui_t      g_ui;
+LPDDR_BSS static isp_usb_bus_t   g_usb;
+LPDDR_BSS static hid_bus_mgr_t   g_hid;
+LPDDR_BSS static uint8_t         g_rx_frame[1536];
 #ifndef HID_NO_MOUSE
-static pano5250_mouse_t g_mouse;
+LPDDR_BSS static pano5250_mouse_t g_mouse;
 #endif
 
+/* Tiny pre-LPDDR scalars kept in fast BRAM .bss */
+static uint8_t         g_lpddr_tap      = 4u;
+static uint8_t         g_active_sess    = 0u;
+static int8_t          g_broker_owner   = -1;
+static uint8_t         g_net_up         = 0u;
+static uint8_t         g_net_dirty      = 0u;
+static uint8_t         g_dhcp_active    = 0u;
+static uint8_t         g_dhcp_ticks     = 0u;
 static uint8_t         g_in_post        = 1u;
 static uint8_t         g_in_setup       = 0u;
 static uint8_t         g_prev_btn       = 0u;
 static uint8_t         g_usb_ok         = 0u;
 static uint8_t         g_usb_slots      = 0u;
-static uint8_t         g_net_dirty      = 0u;
 static const char     *g_spd_str        = "NO-LK";
 static uint32_t        g_beat           = 0u;
-static uint8_t         g_rx_frame[1536];
-static int             g_sock           = -1;
-static uint32_t        g_syn_age        = 0u;
-static uint32_t        g_last_gds       = 0u;
 static uint32_t        g_frames_rx      = 0u;
 static uint32_t        g_frames_tx      = 0u;
 static uint32_t        g_crc_errs       = 0u;
 static uint8_t         g_prev_crc_stick = 0u;
 static uint8_t         g_last_key       = 0u;
 static uint8_t         g_caps_lock      = 0u;
+static uint8_t         g_ralt_down      = 0u;
+static uint8_t         g_ralt_used      = 0u;
 static uint8_t         g_esc_state      = 0u; /* 0=idle, 1=ESC, 2=CSI, 3=SS3 */
 static uint8_t         g_csi_arg        = 0u;
+static uint8_t         g_disp_mode_132  = 0u;
 static uint32_t        g_ms_now         = 0u;
 static uint32_t        g_ms_last_cyc    = 0u;
-static uint8_t         g_active_host_ip[4] = {10u, 25u, 50u, 111u};
-static uint16_t        g_active_host_port = 2323u;
-static uint8_t         g_conn_stage     = 0u; /* 0=dhcp/idle, 1=broker_arp, 2=broker_wait, 3=host_arp, 4=tcp */
-static uint8_t         g_stage_ticks    = 0u;
-static uint8_t         g_arp_target[4];
+static uint8_t         g_pr_status      = PR_ST_OFF;
+static uint8_t         g_spool_state    = SPOOL_IDLE;
+static uint8_t         g_spool_ticks    = 0u;
+static uint8_t         g_spool_arp_ip[4];
+static uint8_t         g_spool_mac[6];
+static int             g_spool_sock     = -1;
+static uint16_t        g_pr_prev_len    = 0u;
+static uint32_t        g_pr_last_rx_ms  = 0u;
 
 static void uart_putc(char c)
 {
@@ -117,13 +180,131 @@ static void delay_ms(uint32_t ms)
     }
 }
 
-static void put_str(volatile uint32_t *ram, int row, int col, uint8_t attr, const char *s)
+COLD_TEXT static int lpddr_init_and_calibrate(void)
 {
-    int idx = row * 80 + col;
-    while (*s != '\0' && col < 80) {
+    static const uint32_t pat[4] = {
+        0xA55A1234u, 0x5AA55678u, 0x13579BDFu, 0x2468ACE0u
+    };
+    static const uint8_t taps[7] = { 4u, 3u, 5u, 2u, 6u, 1u, 0u };
+    volatile uint32_t *base = (volatile uint32_t *)(uintptr_t)LPDDR_BASE;
+    uint32_t lim = 1000000u;
+    uint32_t t, i, b;
+    int found = 0;
+
+    while (((LPDDR_CSR & LPDDR_CSR_INIT_DONE) == 0u) && (--lim != 0u)) {
+    }
+    if (lim == 0u) {
+        uart_puts("LPDDR INIT TIMEOUT\r\n");
+        return -1;
+    }
+
+    for (i = 0u; i < 4u; i++) {
+        base[i]      = pat[i];
+        base[4u + i] = ~pat[i];
+    }
+
+    for (t = 0u; t < 7u; t++) {
+        uint8_t tap = taps[t];
+        int ok = 1;
+        LPDDR_CSR = tap;
+        for (i = 0u; i < 4u; i++) {
+            if (base[i] != pat[i] || base[4u + i] != ~pat[i]) {
+                ok = 0;
+                break;
+            }
+        }
+        if (ok) {
+            g_lpddr_tap = tap;
+            found = 1;
+            break;
+        }
+    }
+    if (!found) {
+        uart_puts("LPDDR CAL FAIL\r\n");
+        return -2;
+    }
+
+    /* Multi-bank & byte/halfword strobe sanity check at offset 0x20 */
+    for (b = 0u; b < 4u; b++) {
+        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)(LPDDR_BASE + (b << 23) + 0x20u);
+        *p = 0x5AA50001u ^ (b << 16);
+    }
+    for (b = 0u; b < 4u; b++) {
+        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)(LPDDR_BASE + (b << 23) + 0x20u);
+        if (*p != (0x5AA50001u ^ (b << 16))) {
+            uart_puts("LPDDR BANK FAIL\r\n");
+            return -3;
+        }
+    }
+    {
+        volatile uint32_t *u32 = (volatile uint32_t *)(uintptr_t)(LPDDR_BASE + 0x20u);
+        volatile uint16_t *u16 = (volatile uint16_t *)(uintptr_t)(LPDDR_BASE + 0x20u);
+        volatile uint8_t  *u8  = (volatile uint8_t  *)(uintptr_t)(LPDDR_BASE + 0x20u);
+        *u32 = 0x11223344u;
+        u8[0] = 0xAAu;
+        u8[2] = 0xBBu;
+        if (*u32 != 0x11BB33AAu) {
+            uart_puts("LPDDR BYTE FAIL\r\n");
+            return -4;
+        }
+        u16[1] = 0xCCDDu;
+        if (*u32 != 0xCCDD33AAu) {
+            uart_puts("LPDDR HALF FAIL\r\n");
+            return -5;
+        }
+    }
+
+    /* Verify top-of-Bank-3 runtime stack page before start.S switches sp to 0x41FFFFF0 */
+    {
+        volatile uint32_t *stk = (volatile uint32_t *)(uintptr_t)0x41FFFFE0u;
+        stk[0] = 0xC0DEC0DEu;
+        stk[1] = 0x3F213F21u;
+        if (stk[0] != 0xC0DEC0DEu || stk[1] != 0x3F213F21u) {
+            uart_puts("LPDDR STK FAIL\r\n");
+            return -6;
+        }
+    }
+
+    /* Zero .lpddr_bss only after calibration succeeds */
+    {
+        uint32_t *p = _lpddr_bss_start;
+        while (p < _lpddr_bss_end) *p++ = 0u;
+    }
+
+    uart_puts("LPDDR TAP ");
+    uart_putc((char)('0' + g_lpddr_tap));
+    uart_puts(" 32MB OK\r\n");
+    return 0;
+}
+
+__attribute__((used, noinline, section(".rotext"))) void lpddr_boot_init(void)
+{
+    UART_DIV = 217u;
+    g_ms_last_cyc = TIMER_CYCLES_LO;
+    uart_puts("\r\nG1\r\n");
+
+    if (lpddr_init_and_calibrate() != 0) {
+        for (;;) {
+            TIMER_GPIO_OUT = 0x01u;
+            delay_ms(200u);
+            TIMER_GPIO_OUT = 0x00u;
+            delay_ms(200u);
+        }
+    }
+}
+
+static void put_str_w(volatile uint32_t *ram, int stride, int row, int col, uint8_t attr, const char *s)
+{
+    int idx = row * stride + col;
+    while (*s != '\0' && col < stride) {
         ram[idx++] = CELL(attr, *s++);
         col++;
     }
+}
+
+static void put_str(volatile uint32_t *ram, int row, int col, uint8_t attr, const char *s)
+{
+    put_str_w(ram, 80, row, col, attr, s);
 }
 
 static void put_centered(volatile uint32_t *ram, int row, uint8_t attr, const char *s)
@@ -133,24 +314,25 @@ static void put_centered(volatile uint32_t *ram, int row, uint8_t attr, const ch
     put_str(ram, row, col, attr, s);
 }
 
-static void put_dec2(volatile uint32_t *ram, int row, int col, uint8_t attr, uint8_t v)
+static void put_dec2_w(volatile uint32_t *ram, int stride, int row, int col, uint8_t attr, uint8_t v)
 {
-    ram[row * 80 + col]     = CELL(attr, (char)('0' + ((v / 10u) % 10u)));
-    ram[row * 80 + col + 1] = CELL(attr, (char)('0' + (v % 10u)));
+    ram[row * stride + col]     = CELL(attr, (char)('0' + ((v / 10u) % 10u)));
+    ram[row * stride + col + 1] = CELL(attr, (char)('0' + (v % 10u)));
 }
 
-__attribute__((noinline)) static void put_hex(volatile uint32_t *ram, int row, int col, uint8_t attr, uint32_t v, int digits)
+__attribute__((noinline)) static void put_hex_w(volatile uint32_t *ram, int stride, int row, int col,
+                                                uint8_t attr, uint32_t v, int digits)
 {
     static const char hex[] = "0123456789ABCDEF";
     int i;
     for (i = 0; i < digits; i++) {
-        ram[row * 80 + col + i] = CELL(attr, hex[(v >> ((digits - 1 - i) * 4)) & 0xFu]);
+        ram[row * stride + col + i] = CELL(attr, hex[(v >> ((digits - 1 - i) * 4)) & 0xFu]);
     }
 }
 
-static void put_hex2(volatile uint32_t *ram, int row, int col, uint8_t attr, uint8_t v)  { put_hex(ram, row, col, attr, v, 2); }
-static void put_hex4(volatile uint32_t *ram, int row, int col, uint8_t attr, uint16_t v) { put_hex(ram, row, col, attr, v, 4); }
-static void put_hex8(volatile uint32_t *ram, int row, int col, uint8_t attr, uint32_t v) { put_hex(ram, row, col, attr, v, 8); }
+static void put_hex2_w(volatile uint32_t *ram, int s, int r, int c, uint8_t a, uint8_t v)  { put_hex_w(ram, s, r, c, a, v, 2); }
+static void put_hex4_w(volatile uint32_t *ram, int s, int r, int c, uint8_t a, uint16_t v) { put_hex_w(ram, s, r, c, a, v, 4); }
+static void put_hex8_w(volatile uint32_t *ram, int s, int r, int c, uint8_t a, uint32_t v) { put_hex_w(ram, s, r, c, a, v, 8); }
 
 static uint16_t mdio_read(uint8_t phy, uint8_t reg)
 {
@@ -165,7 +347,7 @@ static uint16_t mdio_read(uint8_t phy, uint8_t reg)
     return (uint16_t)(ETH_MDIO_STAT & 0xFFFFu);
 }
 
-static int scan_phy(uint8_t *phy_addr_out, uint16_t *phy_id1_out)
+COLD_TEXT static int scan_phy(uint8_t *phy_addr_out, uint16_t *phy_id1_out)
 {
     int i;
     uint8_t fallback_addr = 0xFFu;
@@ -217,7 +399,7 @@ static void udp_rx_cb(void *ctx, const uint8_t src_ip[4],
     dhcp_broker_udp_rx(&g_dhcp, &g_net, src_ip, src_port, dst_port, data, len);
 }
 
-static int tn_tx_cb(void *ctx, const uint8_t *data, uint16_t len)
+static int sock_tx_cb(void *ctx, const uint8_t *data, uint16_t len)
 {
     int sock = *(int *)ctx;
     if (sock < 0) return -1;
@@ -258,14 +440,15 @@ static void sync_mouse_hw(void)
 #endif
 }
 
-static void clear_screen(uint8_t attr)
+static void clear_screen_grid(uint8_t is_132, uint8_t attr)
 {
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
+    int total = is_132 ? (28 * 132) : (25 * 80);
     int i;
-    for (i = 0; i < 25 * 80; i++) ram[i] = CELL(attr, ' ');
+    for (i = 0; i < total; i++) ram[i] = CELL(attr, ' ');
 }
 
-static void render_post_screen(void)
+COLD_TEXT static void render_post_screen(void)
 {
     static const char *const logo[8] = {
         "##.######.....######...##.######.....######...",
@@ -280,11 +463,12 @@ static void render_post_screen(void)
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
     int r, c;
 
+    g_disp_mode_132 = 0u;
     DISP_CTRL(DISP0_BASE) = DISP_CTRL_OIA_RULE |
                             ((uint32_t)(g_ui.palette & 3u) << DISP_CTRL_PAL_SHIFT) |
                             (g_ui.scanlines ? DISP_CTRL_SCANLINE : 0u);
     DISP_MOUSE(DISP0_BASE) = 0u;
-    clear_screen(A_GREEN);
+    clear_screen_grid(0u, A_GREEN);
 
     /* Centered 8-line lowercase "pano" block art on lines 4-11 (rows 3-10) */
     for (r = 0; r < 8; r++) {
@@ -304,89 +488,157 @@ static void render_post_screen(void)
     /* Row 24 (OIA) stays completely blank with horizontal rule above it */
 }
 
-static void render_oia(void)
+__attribute__((noinline)) static void render_oia(void)
 {
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
-    int c;
-    uint8_t connected = (uint8_t)(g_sock >= 0 && g_net.sockets[g_sock].state == TCP_ESTABLISHED);
+    uint8_t idx = g_active_sess;
+    ds5250_t *ds = &g_ds[idx];
+    sess_ctl_t *sc = &g_sess[idx];
+    int cols = g_disp_mode_132 ? 132 : 80;
+    int oia_row = g_disp_mode_132 ? 27 : 24;
+    int c, i, pos;
+    uint8_t connected = (uint8_t)(sc->sock >= 0 && g_net.sockets[sc->sock].state == TCP_ESTABLISHED);
+
+    for (c = 0; c < cols; c++) ram[oia_row * cols + c] = CELL(A_WHITE, ' ');
+    ram[oia_row * cols + 1] = CELL(A_WHITE, connected ? 0xA0u : '?');
 
     if (g_ui.debug_oia) {
-        static const uint8_t sw_attr[7] = {
-            A_GREEN, A_WHITE, A_RED, A_TURQ, A_YELLOW, A_PINK, A_BLUE
-        };
-        static const char sw_ch[7] = {'G', 'W', 'R', 'T', 'Y', 'P', 'B'};
-        int k;
-        for (c = 0; c < 80; c++) ram[24 * 80 + c] = CELL(A_WHITE, ' ');
-        ram[24 * 80 + 1] = CELL(A_WHITE, connected ? 0xA0u : '?');
-        put_str(ram, 24, 3, A_YELLOW | A_RI, "G1");
-        put_str(ram, 24, 6, A_GREEN, g_spd_str);
-        put_str(ram, 24, 12, A_YELLOW, "RX:");
-        put_hex4(ram, 24, 15, A_YELLOW, (uint16_t)g_frames_rx);
-        put_str(ram, 24, 20, A_YELLOW, "TX:");
-        put_hex4(ram, 24, 23, A_YELLOW, (uint16_t)g_frames_tx);
-        put_str(ram, 24, 28, A_TURQ, "GDS:");
-        put_hex4(ram, 24, 32, A_TURQ, (uint16_t)g_tn.records_rx);
-        put_str(ram, 24, 37, A_PINK, "CR:");
-        put_hex2(ram, 24, 40, A_PINK, (uint8_t)g_crc_errs);
-        put_str(ram, 24, 43, A_TURQ, "K:");
-        put_hex2(ram, 24, 45, A_WHITE, g_last_key);
-        ram[24 * 80 + 48] = CELL(A_TURQ, 'U');
-        ram[24 * 80 + 49] = CELL(g_usb_slots ? A_GREEN : A_YELLOW, (uint8_t)('0' + (g_usb_slots & 7u)));
-        for (k = 0; k < 7; k++) {
-            ram[24 * 80 + 51 + k * 2] = CELL(sw_attr[k] | A_RI, sw_ch[k]);
-            ram[24 * 80 + 52 + k * 2] = CELL(A_WHITE, ' ');
-        }
-        put_str(ram, 24, 66, A_WHITE, "B:");
-        put_hex8(ram, 24, 68, A_WHITE, g_beat);
+        put_str_w(ram, cols, oia_row, 3, A_YELLOW | A_RI, "S");
+        ram[oia_row * cols + 4] = CELL(A_YELLOW | A_RI, (char)('1' + idx));
+        put_str_w(ram, cols, oia_row, 6, A_GREEN, g_spd_str);
+        put_str_w(ram, cols, oia_row, 12, A_YELLOW, "RX:");
+        put_hex4_w(ram, cols, oia_row, 15, A_YELLOW, (uint16_t)g_frames_rx);
+        put_str_w(ram, cols, oia_row, 20, A_YELLOW, "TX:");
+        put_hex4_w(ram, cols, oia_row, 23, A_YELLOW, (uint16_t)g_frames_tx);
+        put_str_w(ram, cols, oia_row, 28, A_TURQ, "GDS:");
+        put_hex4_w(ram, cols, oia_row, 32, A_TURQ, (uint16_t)g_tn[idx].records_rx);
+        put_str_w(ram, cols, oia_row, 37, A_PINK, "CR:");
+        put_hex2_w(ram, cols, oia_row, 40, A_PINK, (uint8_t)g_crc_errs);
+        put_str_w(ram, cols, oia_row, 43, A_TURQ, "K:");
+        put_hex2_w(ram, cols, oia_row, 45, A_WHITE, g_last_key);
+        ram[oia_row * cols + 48] = CELL(A_TURQ, 'U');
+        ram[oia_row * cols + 49] = CELL(g_usb_slots ? A_GREEN : A_YELLOW, (uint8_t)('0' + (g_usb_slots & 7u)));
+        ram[oia_row * cols + 51] = CELL(A_TURQ, 'T');
+        ram[oia_row * cols + 52] = CELL(A_GREEN, (uint8_t)('0' + (g_lpddr_tap & 7u)));
+        ram[oia_row * cols + 54] = CELL(g_pr_status == PR_ST_READY ? A_GREEN :
+                                        (g_pr_status == PR_ST_BUSY ? (A_WHITE | A_RI) :
+                                        (g_pr_status == PR_ST_ERR ? (A_RED | A_RI) : A_BLUE)), 'P');
+        put_str_w(ram, cols, oia_row, 57, A_WHITE, g_disp_mode_132 ? "132" : " 80");
+        put_str_w(ram, cols, oia_row, 62, A_WHITE, "B:");
+        put_hex8_w(ram, cols, oia_row, 64, A_WHITE, g_beat);
+        put_dec2_w(ram, cols, oia_row, cols - 6, A_WHITE, (uint8_t)(ds->cur_row + 1u));
+        ram[oia_row * cols + cols - 4] = CELL(A_WHITE, '/');
+        put_dec2_w(ram, cols, oia_row, cols - 3, A_WHITE, (uint8_t)(ds->cur_col + 1u));
         return;
     }
 
-    /* IBM 3488 InfoWindow II Operator Information Area */
-    for (c = 0; c < 80; c++) ram[24 * 80 + c] = CELL(A_WHITE, ' ');
-    ram[24 * 80 + 1] = CELL(A_WHITE, connected ? 0xA0u : '?');
-    ram[24 * 80 + 3] = CELL(A_WHITE, '1');
-    if (!connected) {
-        ram[24 * 80 + 6] = CELL(A_WHITE, 0xA1u);
-        put_str(ram, 24, 8, A_WHITE, "SYSTEM");
-    } else if (g_ds.kbd_locked) {
-        ram[24 * 80 + 6] = CELL(A_WHITE, 0xA1u);
-        put_str(ram, 24, 8, A_WHITE, "II");
+    /* IBM 3488 InfoWindow II Operator Information Area with 4-session + printer strip */
+    pos = 3;
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        uint8_t s_conn = (uint8_t)(g_sess[i].sock >= 0 && g_net.sockets[g_sess[i].sock].state == TCP_ESTABLISHED);
+        uint8_t s_en   = (uint8_t)(g_cfg.profiles[i].enabled != 0u);
+        uint8_t attr;
+        if (i == (int)idx) {
+            attr = (uint8_t)((s_conn ? A_GREEN : (g_sess[i].stage != ST_IDLE ? A_YELLOW : A_WHITE)) | A_RI);
+        } else if (!s_en) {
+            attr = A_BLUE;
+        } else if (s_conn) {
+            attr = A_GREEN;
+        } else if (g_sess[i].stage != ST_IDLE) {
+            attr = A_YELLOW;
+        } else {
+            attr = A_WHITE;
+        }
+        ram[oia_row * cols + pos++] = CELL(attr, (char)('1' + i));
+        if (g_sess[i].activity && i != (int)idx) {
+            ram[oia_row * cols + pos++] = CELL(A_YELLOW, '*');
+        } else {
+            pos++;
+        }
     }
-    if (g_ds.insert_mode) {
-        ram[24 * 80 + 36] = CELL(A_WHITE, 0xA2u);
+    if (g_pr_status != PR_ST_OFF) {
+        uint8_t pa = (g_pr_status == PR_ST_READY) ? A_GREEN :
+                     (g_pr_status == PR_ST_BUSY)  ? (A_WHITE | A_RI) :
+                     (g_pr_status == PR_ST_ERR)   ? (A_RED | A_RI) : A_YELLOW;
+        ram[oia_row * cols + pos + 1] = CELL(pa, 'P');
     }
-    if (g_ds.msg_wait) {
-        ram[24 * 80 + 40] = CELL(A_WHITE, 0xA4u);
+
+    if (!g_cfg.profiles[idx].enabled) {
+        put_str_w(ram, cols, oia_row, 18, A_YELLOW, "DISABLED - ALT+S SETUP");
+    } else if (!connected) {
+        ram[oia_row * cols + 18] = CELL(A_WHITE, 0xA1u);
+        put_str_w(ram, cols, oia_row, 20, A_WHITE,
+                  sc->stage == ST_BROKER_WAIT || sc->stage == ST_BROKER_ARP ? "BROKER" : "SYSTEM");
+    } else if (ds->kbd_locked) {
+        ram[oia_row * cols + 18] = CELL(A_WHITE, 0xA1u);
+        put_str_w(ram, cols, oia_row, 20, A_WHITE, "II");
     }
-    put_dec2(ram, 24, 74, A_WHITE, (uint8_t)(g_ds.cur_row + 1u));
-    ram[24 * 80 + 76] = CELL(A_WHITE, '/');
-    put_dec2(ram, 24, 77, A_WHITE, (uint8_t)(g_ds.cur_col + 1u));
+    if (ds->insert_mode) {
+        ram[oia_row * cols + (g_disp_mode_132 ? 60 : 38)] = CELL(A_WHITE, 0xA2u);
+    }
+    if (ds->msg_wait) {
+        ram[oia_row * cols + (g_disp_mode_132 ? 64 : 42)] = CELL(A_WHITE, 0xA4u);
+    }
+    if (g_caps_lock) {
+        put_str_w(ram, cols, oia_row, (g_disp_mode_132 ? 68 : 46), A_WHITE, "CAPS");
+    }
+    put_dec2_w(ram, cols, oia_row, cols - 6, A_WHITE, (uint8_t)(ds->cur_row + 1u));
+    ram[oia_row * cols + cols - 4] = CELL(A_WHITE, '/');
+    put_dec2_w(ram, cols, oia_row, cols - 3, A_WHITE, (uint8_t)(ds->cur_col + 1u));
+}
+
+static void apply_ui_settings(void)
+{
+    uint8_t want_132 = (uint8_t)((!g_in_setup && !g_in_post) ? (g_ds[g_active_sess].mode_132 != 0u) : 0u);
+    uint32_t ctrl = DISP_CTRL_OIA_RULE |
+                    (want_132 ? DISP_CTRL_MODE_132 : 0u) |
+                    ((!g_in_setup && !g_in_post) ? DISP_CTRL_CURSOR_EN : 0u) |
+                    ((uint32_t)(g_ui.palette & 3u) << DISP_CTRL_PAL_SHIFT) |
+                    (g_ui.scanlines ? DISP_CTRL_SCANLINE : 0u) |
+                    (g_ui.cursor_blk ? DISP_CTRL_CURSOR_BLK : 0u);
+    int i;
+    g_disp_mode_132 = want_132;
+    DISP_CTRL(DISP0_BASE) = ctrl;
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        g_ds[i].codepage = (pano5250_cp_t)(g_ui.codepage_idx % 7u);
+    }
+    g_pr.codepage = (pano5250_cp_t)(g_ui.codepage_idx % 7u);
+    sync_mouse_hw();
 }
 
 static void flush_5250_screen(void)
 {
     volatile uint32_t *ram = DISP_CELL_RAM(DISP0_BASE);
-    uint16_t i;
-    uint16_t total = (uint16_t)(g_ds.rows * g_ds.cols);
-    if (total > 24u * 80u) total = 24u * 80u;
-    for (i = 0u; i < total; i++) {
-        uint8_t g = pano5250_ebcdic_to_glyph(g_ds.codepage, g_ds.ebcdic[i]);
-        ram[i] = ((uint32_t)g_ds.attr[i] << 8) | g;
+    ds5250_t *ds = &g_ds[g_active_sess];
+    uint8_t want_132 = (uint8_t)(ds->mode_132 != 0u);
+    uint16_t i, total;
+
+    if (want_132 != g_disp_mode_132) {
+        apply_ui_settings();
+        clear_screen_grid(g_disp_mode_132, A_GREEN);
     }
-    DISP_CURSOR(DISP0_BASE) = ((uint32_t)g_ds.cur_col << 8) | (uint32_t)g_ds.cur_row;
+    total = (uint16_t)(ds->rows * ds->cols);
+    if (total > (uint16_t)(g_disp_mode_132 ? (27u * 132u) : (24u * 80u))) {
+        total = (uint16_t)(g_disp_mode_132 ? (27u * 132u) : (24u * 80u));
+    }
+    for (i = 0u; i < total; i++) {
+        uint8_t g = pano5250_ebcdic_to_glyph(ds->codepage, ds->ebcdic[i]);
+        ram[i] = ((uint32_t)ds->attr[i] << 8) | g;
+    }
+    DISP_CURSOR(DISP0_BASE) = ((uint32_t)ds->cur_col << 8) | (uint32_t)ds->cur_row;
     render_oia();
 }
 
-static void apply_ui_settings(void)
+static void repaint_active(void)
 {
-    uint32_t ctrl = DISP_CTRL_OIA_RULE |
-                    ((!g_in_setup && !g_in_post) ? DISP_CTRL_CURSOR_EN : 0u) |
-                    ((uint32_t)(g_ui.palette & 3u) << DISP_CTRL_PAL_SHIFT) |
-                    (g_ui.scanlines ? DISP_CTRL_SCANLINE : 0u) |
-                    (g_ui.cursor_blk ? DISP_CTRL_CURSOR_BLK : 0u);
-    DISP_CTRL(DISP0_BASE) = ctrl;
-    g_ds.codepage = (pano5250_cp_t)(g_ui.codepage_idx % 7u);
-    sync_mouse_hw();
+    apply_ui_settings();
+    if (g_tn[g_active_sess].records_rx > 0u) {
+        flush_5250_screen();
+    } else {
+        clear_screen_grid(g_disp_mode_132, A_GREEN);
+        DISP_CURSOR(DISP0_BASE) = 0u;
+        render_oia();
+    }
 }
 
 static void sync_live_net_to_ui(void)
@@ -419,35 +671,85 @@ static void enter_setup_mode(void)
     uart_puts("[SETUP ON]\r\n");
 }
 
+static void close_session(sess_ctl_t *sc, int owner_id)
+{
+    if (sc->sock >= 0) {
+        (void)net_tcp_close(&g_net, sc->sock);
+        sc->sock = -1;
+    }
+    if (g_broker_owner == (int8_t)owner_id) {
+        g_broker_owner = -1;
+    }
+    sc->stage = ST_IDLE;
+    sc->stage_ticks = 0u;
+    sc->syn_age = 0u;
+    sc->last_gds = 0u;
+}
+
+static int str_eq(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) { a++; b++; }
+    return (*a == *b);
+}
+
+COLD_TEXT static void apply_profile_changes(void)
+{
+    int i;
+    uint8_t net_changed = 0u;
+
+    if ((g_ui.dhcp != (g_cfg.use_dhcp != 0u)) ||
+        memcmp(g_ui.static_ip, g_cfg.static_ip, 4) != 0 ||
+        memcmp(g_ui.netmask,   g_cfg.netmask,   4) != 0 ||
+        memcmp(g_ui.gateway,   g_cfg.gateway,   4) != 0 ||
+        memcmp(g_ui.dns_ip,    g_cfg.dns_ip,    4) != 0) {
+        net_changed = 1u;
+    }
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        if (g_ui.sess_enabled[i] != (g_cfg.profiles[i].enabled != 0u) ||
+            memcmp(g_ui.sess_host_ip[i], g_cfg.profiles[i].host_ip, 4) != 0 ||
+            g_ui.sess_host_port[i] != g_cfg.profiles[i].host_port ||
+            g_ui.sess_mode_132[i] != PTCF_PROF_132_GET(&g_cfg, (uint8_t)i) ||
+            !str_eq(g_ui.sess_devname[i], g_cfg.profiles[i].devname)) {
+            close_session(&g_sess[i], i);
+        }
+    }
+    if (g_ui.pr_enabled != (g_cfg.profiles[PR_SESS_IDX].enabled != 0u) ||
+        memcmp(g_ui.pr_host_ip, g_cfg.profiles[PR_SESS_IDX].host_ip, 4) != 0 ||
+        g_ui.pr_host_port != g_cfg.profiles[PR_SESS_IDX].host_port ||
+        g_ui.print_mode != (g_cfg.profiles[PR_SESS_IDX].print_mode != 0u) ||
+        memcmp(g_ui.pr_ip, g_cfg.profiles[PR_SESS_IDX].print_ip, 4) != 0 ||
+        g_ui.pr_port != g_cfg.profiles[PR_SESS_IDX].print_port ||
+        !str_eq(g_ui.pr_devname, g_cfg.profiles[PR_SESS_IDX].devname) ||
+        !str_eq(g_ui.pr_queue, g_cfg.profiles[PR_SESS_IDX].print_queue)) {
+        close_session(&g_pr_sess, (int)PR_SESS_IDX);
+        if (g_spool_sock >= 0) {
+            (void)net_tcp_close(&g_net, g_spool_sock);
+            g_spool_sock = -1;
+        }
+        g_spool_state = SPOOL_IDLE;
+        g_pr_status = g_ui.pr_enabled ? PR_ST_WAIT : PR_ST_OFF;
+    }
+
+    setup_ui_sync_to_ptcf(&g_ui, &g_cfg);
+    if (net_changed) g_net_dirty = 1u;
+    g_pr_sess.wanted = (uint8_t)(g_cfg.profiles[PR_SESS_IDX].enabled != 0u);
+    g_pr_status = g_pr_sess.wanted ? PR_ST_WAIT : PR_ST_OFF;
+}
+
 static void exit_setup_mode(void)
 {
     g_in_setup = 0u;
     g_ui.edit_active = 0u;
     g_ui.exit_req = 0u;
-    if ((g_ui.dhcp != (g_cfg.use_dhcp != 0u)) ||
-        memcmp(g_ui.static_ip, g_cfg.static_ip, 4) != 0 ||
-        memcmp(g_ui.netmask,   g_cfg.netmask,   4) != 0 ||
-        memcmp(g_ui.gateway,   g_cfg.gateway,   4) != 0 ||
-        memcmp(g_ui.dns_ip,    g_cfg.dns_ip,    4) != 0 ||
-        memcmp(g_ui.host_ip,   g_cfg.profiles[0].host_ip, 4) != 0 ||
-        g_ui.host_port != g_cfg.profiles[0].host_port) {
-        setup_ui_sync_to_ptcf(&g_ui, &g_cfg);
-        g_net_dirty = 1u;
-    }
-    apply_ui_settings();
-    if (g_tn.records_rx > 0u) {
-        flush_5250_screen();
-    } else {
-        clear_screen(A_GREEN);
-        render_oia();
-    }
+    apply_profile_changes();
+    repaint_active();
     uart_puts("[SETUP OFF]\r\n");
 }
 
-static void save_setup_to_flash(void)
+COLD_TEXT static void save_setup_to_flash(void)
 {
     int rc;
-    setup_ui_sync_to_ptcf(&g_ui, &g_cfg);
+    apply_profile_changes();
     rc = spi_flash_save_ptcf(G1_PTCF_FLASH_OFFSET, &g_cfg, g_rx_frame, sizeof(g_rx_frame));
     if (rc == 0) {
         g_ui.status_kind = 1u;
@@ -458,7 +760,6 @@ static void save_setup_to_flash(void)
         uart_hex2((uint8_t)(-rc));
         uart_puts("]\r\n");
     }
-    g_net_dirty = 1u;
 }
 
 static void handle_setup_key(setup_key_t sk)
@@ -475,9 +776,39 @@ static void handle_setup_key(setup_key_t sk)
     }
 }
 
+static void switch_session(uint8_t idx)
+{
+    idx = (uint8_t)(idx & 3u);
+    g_active_sess = idx;
+    g_sess[idx].activity = 0u;
+    if (g_cfg.profiles[idx].enabled) {
+        g_sess[idx].wanted = 1u;
+    }
+    uart_puts("[SESS ");
+    uart_putc((char)('1' + idx));
+    uart_puts("]\r\n");
+    if (!g_in_setup && !g_in_post) {
+        repaint_active();
+    }
+}
+
+static void cycle_next_session(void)
+{
+    uint8_t i;
+    for (i = 1u; i <= NUM_DISP_SESS; i++) {
+        uint8_t cand = (uint8_t)((g_active_sess + i) & 3u);
+        if (g_cfg.profiles[cand].enabled) {
+            switch_session(cand);
+            return;
+        }
+    }
+    switch_session((uint8_t)((g_active_sess + 1u) & 3u));
+}
+
 static void dispatch_key_event(pano5250_key_event_t ev)
 {
     int mdt_len;
+    sess_ctl_t *sc = &g_sess[g_active_sess];
     if (ev.kind == KEY_ACT_NONE) return;
 #ifndef HID_NO_MOUSE
     if (g_mouse.visible) {
@@ -528,12 +859,22 @@ static void dispatch_key_event(pano5250_key_event_t ev)
         }
         return;
     }
-    mdt_len = ds5250_handle_key(&g_ds, ev, g_rx_frame, 450u);
-    if (g_tn.records_rx > 0u) {
+
+    if (ev.kind == KEY_ACT_SESS_JUMP) {
+        if (ev.value < NUM_DISP_SESS) switch_session(ev.value);
+        return;
+    }
+    if (ev.kind == KEY_ACT_SESS_NEXT) {
+        cycle_next_session();
+        return;
+    }
+
+    mdt_len = ds5250_handle_key(&g_ds[g_active_sess], ev, g_rx_frame, 450u);
+    if (g_tn[g_active_sess].records_rx > 0u) {
         flush_5250_screen();
     }
-    if (mdt_len > 0 && g_sock >= 0 && g_net.sockets[g_sock].state == TCP_ESTABLISHED) {
-        (void)tn5250_send_gds(&g_tn, 0x03u, g_rx_frame, (uint16_t)mdt_len);
+    if (mdt_len > 0 && sc->sock >= 0 && g_net.sockets[sc->sock].state == TCP_ESTABLISHED) {
+        (void)tn5250_send_gds(&g_tn[g_active_sess], 0x03u, g_rx_frame, (uint16_t)mdt_len);
     }
 }
 
@@ -552,6 +893,13 @@ static void poll_uart_kbd(void)
                 g_csi_arg = 0u;
             } else if (b == 'O') {
                 g_esc_state = 3u;
+            } else if (b >= '1' && b <= '4') {
+                g_esc_state = 0u;
+                ev.kind = KEY_ACT_SESS_JUMP;
+                ev.value = (uint8_t)(b - '1');
+            } else if (b == 'j' || b == 'J') {
+                g_esc_state = 0u;
+                ev.kind = KEY_ACT_SESS_NEXT;
             } else {
                 g_esc_state = 0u;
                 ev.kind = KEY_ACT_ATTN;
@@ -607,81 +955,224 @@ static void on_usb_hid_event(void *ctx, uint8_t slot, const hid_decoded_evt_t *e
 {
     (void)ctx;
     (void)slot;
-    if (ev->type == HID_EVT_KEY && ev->down && (!ev->is_mod || ev->usage == 0xE4u)) {
-        uint8_t mods = ev->mods;
-        pano5250_key_event_t kev;
-        if (ev->usage == 0x39u) {
-            g_caps_lock ^= 1u;
+    if (ev->type == HID_EVT_KEY) {
+        if (ev->usage == 0xE6u) { /* Right-Alt tap cycles sessions */
+            if (ev->down) {
+                if (!g_ralt_down) {
+                    g_ralt_down = 1u;
+                    g_ralt_used = 0u;
+                }
+            } else if (g_ralt_down) {
+                g_ralt_down = 0u;
+                if (!g_ralt_used && !g_in_setup && !g_in_post) {
+                    cycle_next_session();
+                }
+            }
             return;
         }
-        if (g_caps_lock && ev->usage >= 0x04u && ev->usage <= 0x1Du) {
-            mods ^= HID_MOD_LSHIFT;
+        if (ev->down && !ev->is_mod && g_ralt_down) {
+            g_ralt_used = 1u;
         }
-        kev = pano5250_hid_translate(g_ui.kbd_122, mods, ev->usage);
-        g_last_key = ev->usage;
-        if (kev.kind != KEY_ACT_NONE) {
-            dispatch_key_event(kev);
+        if (ev->down && (!ev->is_mod || ev->usage == 0xE4u)) {
+            uint8_t mods = ev->mods;
+            pano5250_key_event_t kev;
+            if (ev->usage == 0x39u) {
+                g_caps_lock ^= 1u;
+                if (!g_in_setup && !g_in_post) render_oia();
+                return;
+            }
+            if (g_caps_lock && ev->usage >= 0x04u && ev->usage <= 0x1Du) {
+                mods ^= HID_MOD_LSHIFT;
+            }
+            kev = pano5250_hid_translate(g_ui.kbd_122, mods, ev->usage);
+            g_last_key = ev->usage;
+            if (kev.kind != KEY_ACT_NONE) {
+                dispatch_key_event(kev);
+            }
         }
     }
 #ifndef HID_NO_MOUSE
     else if (ev->type == HID_EVT_MOUSE && !g_in_post && !g_in_setup) {
         if (ev->is_abs) {
             pano5250_mouse_set_abs(&g_mouse, (uint16_t)ev->dx, (uint16_t)ev->dy,
-                                   ev->buttons, 0u, g_ui.mode_132);
+                                   ev->buttons, 0u, g_disp_mode_132);
         } else {
             pano5250_mouse_update(&g_mouse, (int8_t)ev->dx, (int8_t)ev->dy,
-                                  ev->buttons, 0u, g_ui.mode_132);
+                                  ev->buttons, 0u, g_disp_mode_132);
         }
         pano5250_mouse_show(&g_mouse, timer_ms());
         sync_mouse_hw();
         if (g_mouse.left_click) {
-            int mdt_len = ds5250_handle_mouse_click(&g_ds, g_mouse.row, g_mouse.col,
+            sess_ctl_t *sc = &g_sess[g_active_sess];
+            int mdt_len = ds5250_handle_mouse_click(&g_ds[g_active_sess], g_mouse.row, g_mouse.col,
                                                     g_rx_frame, 256u);
-            if (g_tn.records_rx > 0u) flush_5250_screen();
-            if (mdt_len > 0 && g_sock >= 0 && g_net.sockets[g_sock].state == TCP_ESTABLISHED) {
-                (void)tn5250_send_gds(&g_tn, 0x03u, g_rx_frame, (uint16_t)mdt_len);
+            if (g_tn[g_active_sess].records_rx > 0u) flush_5250_screen();
+            if (mdt_len > 0 && sc->sock >= 0 && g_net.sockets[sc->sock].state == TCP_ESTABLISHED) {
+                (void)tn5250_send_gds(&g_tn[g_active_sess], 0x03u, g_rx_frame, (uint16_t)mdt_len);
             }
         }
     }
 #endif
 }
 
-static void service_net_and_tn5250(void)
+__attribute__((noinline)) static void service_printer_spool(uint32_t ms)
 {
-    poll_eth_rx();
-    if (g_sock >= 0 && g_net.sockets[g_sock].state == TCP_ESTABLISHED) {
-        int n = net_tcp_recv(&g_net, g_sock, g_rx_frame, (uint16_t)sizeof(g_rx_frame));
-        if (n > 0) {
-            tn5250_rx(&g_tn, g_rx_frame, (uint16_t)n);
-            if (g_tn.records_rx != g_last_gds) {
-                g_last_gds = g_tn.records_rx;
-                if (!g_in_setup && !g_in_post) flush_5250_screen();
-                uart_puts("[GDS ");
-                uart_hex4((uint16_t)g_tn.records_rx);
-                uart_puts("]\r\n");
+    const ptcf_profile_t *pp = &g_cfg.profiles[PR_SESS_IDX];
+    if (!pp->enabled) {
+        g_pr_status = PR_ST_OFF;
+        return;
+    }
+    if (g_pr.text_len != g_pr_prev_len) {
+        g_pr_prev_len   = g_pr.text_len;
+        g_pr_last_rx_ms = ms;
+    }
+
+    if (g_spool_state == SPOOL_IDLE) {
+        uint8_t has_ip = (uint8_t)(pp->print_ip[0] | pp->print_ip[1] | pp->print_ip[2] | pp->print_ip[3]);
+        if (g_pr.text_len > 0u && has_ip && (uint32_t)(ms - g_pr_last_rx_ms) >= 500u) {
+            net_next_hop(&g_net, pp->print_ip, g_spool_arp_ip);
+            g_spool_ticks = 0u;
+            g_spool_state = SPOOL_ARP;
+            g_pr_status   = PR_ST_BUSY;
+        } else {
+            g_pr_status = (g_pr_sess.stage == ST_CONNECTED) ? PR_ST_READY : PR_ST_WAIT;
+        }
+        return;
+    }
+
+    if (g_spool_state == SPOOL_ARP) {
+        if (net_arp_lookup(&g_net, g_spool_arp_ip, g_spool_mac) == 0) {
+            uint16_t pport = pp->print_port ? pp->print_port : (pp->print_mode ? 9100u : 515u);
+            g_spool_sock = net_tcp_connect(&g_net, pp->print_ip, g_spool_mac,
+                                           (uint16_t)(PRINT_LOCAL_PORT + (g_beat & 0x3Fu)), pport);
+            g_spool_ticks = 0u;
+            g_spool_state = (g_spool_sock >= 0) ? SPOOL_TCP_CONN : SPOOL_IDLE;
+        } else if ((g_spool_ticks++ & 3u) == 0u) {
+            (void)net_tx_arp_request(&g_net, g_spool_arp_ip);
+        }
+        if (g_spool_ticks >= 20u) {
+            g_pr_status = PR_ST_ERR;
+            g_spool_state = SPOOL_IDLE;
+        }
+        return;
+    }
+
+    if (g_spool_state == SPOOL_TCP_CONN) {
+        if (g_spool_sock < 0 || g_net.sockets[g_spool_sock].state == TCP_CLOSED) {
+            g_pr_status = PR_ST_ERR;
+            g_spool_sock = -1;
+            g_spool_state = SPOOL_IDLE;
+        } else if (g_net.sockets[g_spool_sock].state == TCP_ESTABLISHED) {
+            int rc = scs_print_flush_job(&g_pr);
+            if (pp->print_mode) { /* Raw TCP 9100 done on send */
+                (void)net_tcp_close(&g_net, g_spool_sock);
+                g_spool_sock = -1;
+                g_pr_prev_len = 0u;
+                g_spool_state = SPOOL_IDLE;
+                g_pr_status = (rc == 0) ? PR_ST_READY : PR_ST_ERR;
+            } else {
+                g_spool_ticks = 0u;
+                g_spool_state = SPOOL_SENDING;
+            }
+        } else if (++g_spool_ticks >= 20u) {
+            (void)net_tcp_close(&g_net, g_spool_sock);
+            g_spool_sock = -1;
+            g_pr_status = PR_ST_ERR;
+            g_spool_state = SPOOL_IDLE;
+        }
+        return;
+    }
+
+    if (g_spool_state == SPOOL_SENDING) {
+        if (g_spool_sock >= 0) {
+            int n = net_tcp_recv(&g_net, g_spool_sock, g_rx_frame, (uint16_t)sizeof(g_rx_frame));
+            if (n > 0) {
+                int rc = scs_print_lpr_on_rx(&g_pr, g_rx_frame, (uint16_t)n);
+                if (rc != 0) {
+                    (void)net_tcp_close(&g_net, g_spool_sock);
+                    g_spool_sock = -1;
+                    g_pr_prev_len = g_pr.text_len;
+                    g_spool_state = SPOOL_IDLE;
+                    g_pr_status = (rc > 0) ? PR_ST_READY : PR_ST_ERR;
+                }
+            } else if (g_net.sockets[g_spool_sock].state == TCP_CLOSED) {
+                g_spool_sock = -1;
+                g_pr_prev_len = g_pr.text_len;
+                g_spool_state = SPOOL_IDLE;
             }
         }
     }
 }
 
-static void reset_network_state(void)
+static void service_net_and_tn5250(uint32_t ms)
 {
-    if (g_sock >= 0) {
-        (void)net_tcp_close(&g_net, g_sock);
-        g_sock = -1;
+    int i;
+    poll_eth_rx();
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        sess_ctl_t *sc = &g_sess[i];
+        if (sc->sock >= 0 && g_net.sockets[sc->sock].state == TCP_ESTABLISHED) {
+            int n = net_tcp_recv(&g_net, sc->sock, g_rx_frame, (uint16_t)sizeof(g_rx_frame));
+            if (n > 0) {
+                tn5250_rx(&g_tn[i], g_rx_frame, (uint16_t)n);
+                if (g_tn[i].records_rx != sc->last_gds) {
+                    sc->last_gds = g_tn[i].records_rx;
+                    if (i == (int)g_active_sess) {
+                        if (!g_in_setup && !g_in_post) flush_5250_screen();
+                    } else {
+                        sc->activity = 1u;
+                    }
+                    uart_puts("[S");
+                    uart_putc((char)('1' + i));
+                    uart_puts(" GDS ");
+                    uart_hex4((uint16_t)g_tn[i].records_rx);
+                    uart_puts("]\r\n");
+                }
+            }
+        }
     }
-    g_net.peer_valid = 0u;
-    g_syn_age = 0u;
-    g_last_gds = 0u;
-    g_stage_ticks = 0u;
+    if (g_pr_sess.sock >= 0 && g_net.sockets[g_pr_sess.sock].state == TCP_ESTABLISHED) {
+        int n = net_tcp_recv(&g_net, g_pr_sess.sock, g_rx_frame, (uint16_t)sizeof(g_rx_frame));
+        if (n > 0) {
+            tn5250_rx(&g_tn[PR_SESS_IDX], g_rx_frame, (uint16_t)n);
+        }
+    }
+    service_printer_spool(ms);
+}
+
+COLD_TEXT static void reset_network_state(void)
+{
+    int i;
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        g_sess[i].sock = -1;
+        g_sess[i].stage = ST_IDLE;
+        g_sess[i].stage_ticks = 0u;
+        g_sess[i].syn_age = 0u;
+        g_sess[i].last_gds = 0u;
+        g_sess[i].broker_slot = (uint8_t)i;
+        g_sess[i].local_port = (uint16_t)(LOCAL_PORT_BASE + i);
+        g_sess[i].wanted = (uint8_t)((i == 0) ? (g_cfg.profiles[0].enabled != 0u) : 0u);
+    }
+    g_pr_sess.sock = -1;
+    g_pr_sess.stage = ST_IDLE;
+    g_pr_sess.stage_ticks = 0u;
+    g_pr_sess.syn_age = 0u;
+    g_pr_sess.broker_slot = PR_SESS_IDX;
+    g_pr_sess.local_port = (uint16_t)(LOCAL_PORT_BASE + PR_SESS_IDX);
+    g_pr_sess.wanted = (uint8_t)(g_cfg.profiles[PR_SESS_IDX].enabled != 0u);
+    g_pr_status = g_pr_sess.wanted ? PR_ST_WAIT : PR_ST_OFF;
+    g_spool_sock = -1;
+    g_spool_state = SPOOL_IDLE;
+    g_broker_owner = -1;
     g_net_dirty = 0u;
+    g_dhcp_ticks = 0u;
 
     if (g_cfg.use_dhcp) {
         static const uint8_t zero_ip[4] = {0u, 0u, 0u, 0u};
         net_init(&g_net, g_cfg.mac_addr, zero_ip, eth_tx_cb, NULL);
         g_net.udp_cb = udp_rx_cb;
         dhcp_broker_init(&g_dhcp, 0x52500001u ^ TIMER_CYCLES_LO);
-        g_conn_stage = 0u;
+        g_net_up = 0u;
+        g_dhcp_active = 1u;
     } else {
         net_init(&g_net, g_cfg.mac_addr, g_cfg.static_ip, eth_tx_cb, NULL);
         memcpy(g_net.netmask, g_cfg.netmask, 4);
@@ -689,141 +1180,203 @@ static void reset_network_state(void)
         memcpy(g_net.dns_ip,  g_cfg.dns_ip,  4);
         g_net.udp_cb = udp_rx_cb;
         memset(&g_dhcp, 0, sizeof(g_dhcp));
-        if (g_cfg.profiles[0].host_port == BROKER_DEFAULT_PORT) {
-            memcpy(g_dhcp.broker_ip, g_cfg.profiles[0].host_ip, 4);
-            g_dhcp.broker_port = BROKER_DEFAULT_PORT;
+        g_dhcp_active = 0u;
+        g_net_up = 1u;
+    }
+}
+
+__attribute__((noinline)) static void step_one_session(sess_ctl_t *sc, int idx)
+{
+    const ptcf_profile_t *prof = &g_cfg.profiles[idx];
+    uint8_t is_printer = (uint8_t)(idx == (int)PR_SESS_IDX);
+
+    if (!prof->enabled || !sc->wanted) {
+        if (sc->stage != ST_IDLE) close_session(sc, idx);
+        return;
+    }
+
+    if (sc->stage == ST_IDLE) {
+        sc->use_opt224 = (uint8_t)(idx == 0 && g_cfg.use_dhcp && g_dhcp.opt224_valid);
+        if (sc->use_opt224 || prof->host_port == BROKER_DEFAULT_PORT) {
+            if (g_broker_owner != -1) return; /* Wait for broker lock */
+            g_broker_owner = (int8_t)idx;
+            if (sc->use_opt224) {
+                memcpy(sc->target_ip, g_dhcp.broker_ip, 4);
+                sc->target_port = g_dhcp.broker_port;
+            } else {
+                memcpy(sc->target_ip, prof->host_ip, 4);
+                sc->target_port = BROKER_DEFAULT_PORT;
+            }
+            net_next_hop(&g_net, sc->target_ip, sc->arp_target);
+            sc->stage_ticks = 0u;
+            sc->stage = ST_BROKER_ARP;
+        } else {
+            memcpy(sc->target_ip, prof->host_ip, 4);
+            sc->target_port = prof->host_port ? prof->host_port : 2323u;
+            net_next_hop(&g_net, sc->target_ip, sc->arp_target);
+            sc->stage_ticks = 0u;
+            sc->stage = ST_HOST_ARP;
+        }
+        return;
+    }
+
+    if (sc->stage == ST_BROKER_ARP) {
+        if (net_arp_lookup(&g_net, sc->arp_target, sc->peer_mac) == 0) {
+            memcpy(g_dhcp.broker_ip, sc->target_ip, 4);
+            g_dhcp.broker_port = sc->target_port;
             g_dhcp.broker_state = BROKER_ST_IDLE;
             g_dhcp.broker_retries = 0u;
-            net_next_hop(&g_net, g_dhcp.broker_ip, g_arp_target);
-            g_conn_stage = 1u;
+            sc->stage_ticks = 0u;
+            (void)broker_tx_alloc(&g_dhcp, &g_net, sc->peer_mac, sc->broker_slot);
+            sc->stage = ST_BROKER_WAIT;
         } else {
-            memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-            g_active_host_port = g_cfg.profiles[0].host_port;
-            net_next_hop(&g_net, g_active_host_ip, g_arp_target);
-            g_conn_stage = 3u;
+            (void)net_tx_arp_request(&g_net, sc->arp_target);
+            if (++sc->stage_ticks >= 10u) {
+                g_broker_owner = -1;
+                memcpy(sc->target_ip, prof->host_ip, 4);
+                sc->target_port = (prof->host_port == BROKER_DEFAULT_PORT) ? 23u : prof->host_port;
+                net_next_hop(&g_net, sc->target_ip, sc->arp_target);
+                sc->stage_ticks = 0u;
+                sc->stage = ST_HOST_ARP;
+            }
+        }
+        return;
+    }
+
+    if (sc->stage == ST_BROKER_WAIT) {
+        if (g_dhcp.broker_state == BROKER_ST_OK) {
+            uart_puts("[S");
+            uart_putc((char)('1' + idx));
+            uart_puts(" BRK OK]\r\n");
+            memcpy(sc->target_ip, g_dhcp.broker_ip, 4);
+            sc->target_port = g_dhcp.alloc_port;
+            memcpy(sc->dev_name, g_dhcp.alloc_lu, 11);
+            sc->dev_name[11] = '\0';
+            g_broker_owner = -1;
+            sc->stage_ticks = 0u;
+            sc->stage = ST_TCP_CONN;
+        } else if (g_dhcp.broker_state == BROKER_ST_FAIL || g_dhcp.broker_retries >= 4u) {
+            uart_puts("[S");
+            uart_putc((char)('1' + idx));
+            uart_puts(" BRK FB]\r\n");
+            g_broker_owner = -1;
+            memcpy(sc->target_ip, prof->host_ip, 4);
+            sc->target_port = (prof->host_port == BROKER_DEFAULT_PORT) ? 23u : prof->host_port;
+            net_next_hop(&g_net, sc->target_ip, sc->arp_target);
+            sc->stage_ticks = 0u;
+            sc->stage = ST_HOST_ARP;
+        } else if ((++sc->stage_ticks & 3u) == 0u) {
+            (void)broker_tx_alloc(&g_dhcp, &g_net, sc->peer_mac, sc->broker_slot);
+        }
+        return;
+    }
+
+    if (sc->stage == ST_HOST_ARP) {
+        if (net_arp_lookup(&g_net, sc->arp_target, sc->peer_mac) == 0) {
+            sc->stage_ticks = 0u;
+            sc->stage = ST_TCP_CONN;
+        } else {
+            (void)net_tx_arp_request(&g_net, sc->arp_target);
+        }
+        return;
+    }
+
+    if (sc->stage == ST_TCP_CONN || sc->stage == ST_CONNECTED) {
+        if (sc->sock < 0 || g_net.sockets[sc->sock].state == TCP_CLOSED) {
+            const char *dev = sc->dev_name[0] ? sc->dev_name : (prof->devname[0] ? prof->devname : "PANO");
+            sc->syn_age = 0u;
+            sc->last_gds = 0u;
+            sc->reconnect_seq++;
+            if (is_printer) {
+                scs_print_init(&g_pr, (pano5250_cp_t)(g_cfg.codepage % 7u),
+                               prof->print_mode ? PRINT_MODE_RAW_9100 : PRINT_MODE_LPR_515,
+                               prof->print_queue, sock_tx_cb, &g_spool_sock);
+                tn5250_init(&g_tn[PR_SESS_IDX], NULL, &g_pr, dev, "IBM-3812-1",
+                            pano5250_cp_ccsid((pano5250_cp_t)(g_cfg.codepage % 7u)),
+                            sock_tx_cb, &sc->sock);
+            } else {
+                uint8_t want_132 = (uint8_t)(sc->target_port != 2323u && PTCF_PROF_132_GET(&g_cfg, (uint8_t)idx));
+                ds5250_init(&g_ds[idx], want_132 ? DS_MODEL_3477_FC : DS_MODEL_3179_2,
+                            (pano5250_cp_t)(g_cfg.codepage % 7u));
+                tn5250_init(&g_tn[idx], &g_ds[idx], NULL, dev,
+                            want_132 ? "IBM-3477-FC" : "IBM-3179-2",
+                            pano5250_cp_ccsid((pano5250_cp_t)(g_cfg.codepage % 7u)),
+                            sock_tx_cb, &sc->sock);
+            }
+            sc->sock = net_tcp_connect(&g_net, sc->target_ip, sc->peer_mac,
+                                       (uint16_t)(sc->local_port + ((sc->reconnect_seq & 0x0Fu) << 4)),
+                                       sc->target_port);
+            sc->stage = ST_TCP_CONN;
+        } else if (g_net.sockets[sc->sock].state == TCP_SYN_SENT) {
+            if (++sc->syn_age >= 6u) {
+                g_net.sockets[sc->sock].state = TCP_CLOSED;
+                sc->syn_age = 0u;
+            }
+        } else if (g_net.sockets[sc->sock].state == TCP_ESTABLISHED) {
+            sc->syn_age = 0u;
+            sc->stage = ST_CONNECTED;
         }
     }
 }
 
 static void step_connection_fsm(void)
 {
+    int i;
     if (g_net_dirty) {
         reset_network_state();
     }
-
-    if (g_conn_stage == 0u) {
-        if (g_dhcp.state == DHCP_ST_BOUND) {
+    if (!g_net_up) {
+        if (g_dhcp_active && g_dhcp.state == DHCP_ST_BOUND) {
             uart_puts("DHCP OK\r\n");
-            if (g_dhcp.opt224_valid) {
-                uart_puts("OPT224 OK\r\n");
-                g_net.peer_valid = 0u;
-                net_next_hop(&g_net, g_dhcp.broker_ip, g_arp_target);
-                g_stage_ticks = 0u;
-                g_conn_stage = 1u;
-            } else if (g_cfg.profiles[0].host_port == BROKER_DEFAULT_PORT) {
-                memcpy(g_dhcp.broker_ip, g_cfg.profiles[0].host_ip, 4);
-                g_dhcp.broker_port = BROKER_DEFAULT_PORT;
-                g_dhcp.broker_state = BROKER_ST_IDLE;
-                g_dhcp.broker_retries = 0u;
-                g_net.peer_valid = 0u;
-                net_next_hop(&g_net, g_dhcp.broker_ip, g_arp_target);
-                g_stage_ticks = 0u;
-                g_conn_stage = 1u;
-            } else {
-                memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-                g_active_host_port = g_cfg.profiles[0].host_port;
-                g_net.peer_valid = 0u;
-                net_next_hop(&g_net, g_active_host_ip, g_arp_target);
-                g_stage_ticks = 0u;
-                g_conn_stage = 3u;
-            }
-        } else if ((g_stage_ticks & 3u) == 0u) {
+            if (g_dhcp.opt224_valid) uart_puts("OPT224 OK\r\n");
+            g_dhcp_active = 0u;
+            g_net_up = 1u;
+        } else if ((g_dhcp_ticks & 3u) == 0u) {
             if (g_dhcp.retries >= 8u) {
                 uart_puts("DHCP FALLBACK\r\n");
                 memcpy(g_net.local_ip, g_cfg.static_ip, 4);
                 memcpy(g_net.netmask,  g_cfg.netmask,   4);
                 memcpy(g_net.gateway,  g_cfg.gateway,   4);
                 memcpy(g_net.dns_ip,   g_cfg.dns_ip,    4);
-                memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-                g_active_host_port = g_cfg.profiles[0].host_port;
-                g_net.peer_valid = 0u;
-                net_next_hop(&g_net, g_active_host_ip, g_arp_target);
-                g_stage_ticks = 0u;
-                g_conn_stage = 3u;
+                g_dhcp_active = 0u;
+                g_net_up = 1u;
             } else {
                 (void)dhcp_tx_discover(&g_dhcp, &g_net);
             }
         }
-        g_stage_ticks++;
+        g_dhcp_ticks++;
         return;
     }
 
-    if (g_conn_stage == 1u) {
-        if (!g_net.peer_valid) {
-            (void)net_tx_arp_request(&g_net, g_arp_target);
-            if (++g_stage_ticks >= 10u) {
-                memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-                g_active_host_port = g_cfg.profiles[0].host_port;
-                g_net.peer_valid = 0u;
-                net_next_hop(&g_net, g_active_host_ip, g_arp_target);
-                g_conn_stage = 3u;
-            }
-        } else {
-            g_stage_ticks = 0u;
-            (void)broker_tx_alloc(&g_dhcp, &g_net, g_net.peer_mac, 0u);
-            g_conn_stage = 2u;
-        }
-        return;
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        step_one_session(&g_sess[i], i);
     }
+    step_one_session(&g_pr_sess, (int)PR_SESS_IDX);
+}
 
-    if (g_conn_stage == 2u) {
-        if (g_dhcp.broker_state == BROKER_ST_OK) {
-            uart_puts("BROKER OK\r\n");
-            memcpy(g_active_host_ip, g_dhcp.broker_ip, 4);
-            g_active_host_port = g_dhcp.alloc_port;
-            g_conn_stage = 4u;
-            g_stage_ticks = 0u;
-        } else if (g_dhcp.broker_state == BROKER_ST_FAIL || g_dhcp.broker_retries >= 4u) {
-            uart_puts("BROKER FALLBACK\r\n");
-            memcpy(g_active_host_ip, g_cfg.profiles[0].host_ip, 4);
-            g_active_host_port = (g_cfg.profiles[0].host_port == BROKER_DEFAULT_PORT)
-                                 ? 23u : g_cfg.profiles[0].host_port;
-            g_net.peer_valid = 0u;
-            net_next_hop(&g_net, g_active_host_ip, g_arp_target);
-            g_conn_stage = 3u;
-        } else if ((++g_stage_ticks & 3u) == 0u) {
-            (void)broker_tx_alloc(&g_dhcp, &g_net, g_net.peer_mac, 0u);
+COLD_TEXT static void ensure_multi_profile_defaults(void)
+{
+    int i;
+    if (g_cfg.profiles[1].devname[0] == '\0' &&
+        g_cfg.profiles[2].devname[0] == '\0' &&
+        g_cfg.profiles[3].devname[0] == '\0') {
+        for (i = 1; i < 4; i++) {
+            g_cfg.profiles[i].enabled    = 1u;
+            g_cfg.profiles[i].is_printer = 0u;
+            memcpy(g_cfg.profiles[i].host_ip, g_cfg.profiles[0].host_ip, 4);
+            g_cfg.profiles[i].host_port  = BROKER_DEFAULT_PORT;
+            memcpy(g_cfg.profiles[i].devname, "DSP00", 6);
+            g_cfg.profiles[i].devname[4] = (char)('1' + i);
         }
-        return;
-    }
-
-    if (g_conn_stage == 3u) {
-        if (!g_net.peer_valid) {
-            (void)net_tx_arp_request(&g_net, g_arp_target);
-        } else {
-            uart_puts("ARP OK\r\n");
-            g_conn_stage = 4u;
+        if (g_cfg.profiles[4].devname[0] == '\0') {
+            g_cfg.profiles[4].enabled    = 0u;
+            g_cfg.profiles[4].is_printer = 1u;
+            memcpy(g_cfg.profiles[4].host_ip, g_cfg.profiles[0].host_ip, 4);
+            g_cfg.profiles[4].host_port  = BROKER_DEFAULT_PORT;
+            g_cfg.profiles[4].print_port = 515u;
+            memcpy(g_cfg.profiles[4].devname, "PRT01", 6);
+            memcpy(g_cfg.profiles[4].print_queue, "lp", 3);
         }
-        return;
-    }
-
-    /* Stage 4: Maintain TN5250 TCP connection */
-    if (g_sock < 0 || g_net.sockets[g_sock].state == TCP_CLOSED) {
-        g_syn_age = 0u;
-        g_last_gds = 0u;
-        tn5250_init(&g_tn, &g_ds, NULL, DEV_NAME, "IBM-3179-2",
-                    pano5250_cp_ccsid((pano5250_cp_t)g_ds.codepage),
-                    tn_tx_cb, &g_sock);
-        g_sock = net_tcp_connect(&g_net, g_active_host_ip, g_net.peer_mac,
-                                 (uint16_t)(LOCAL_PORT + (g_beat & 0xFFu)),
-                                 g_active_host_port);
-    } else if (g_net.sockets[g_sock].state == TCP_SYN_SENT) {
-        if (++g_syn_age >= 6u) {
-            g_net.sockets[g_sock].state = TCP_CLOSED;
-            g_syn_age = 0u;
-        }
-    } else {
-        g_syn_age = 0u;
     }
 }
 
@@ -834,19 +1387,26 @@ int main(void)
     int phy_found = 0;
     uint8_t link_up = 0u;
     uint32_t post_t0, last_cyc = 0u, last_usb_cyc = 0u;
-
-    UART_DIV = 217u;
-    g_ms_last_cyc = TIMER_CYCLES_LO;
+    int i;
 
     ptcf_set_defaults(&g_cfg);
     if (spi_flash_load_ptcf(G1_PTCF_FLASH_OFFSET, &g_cfg, g_rx_frame, sizeof(g_rx_frame)) == 0) {
+        ensure_multi_profile_defaults();
         uart_puts("PTCF OK\r\n");
     } else {
         ptcf_set_defaults(&g_cfg);
         uart_puts("PTCF DEF\r\n");
     }
 
-    ds5250_init(&g_ds, DS_MODEL_3179_2, (pano5250_cp_t)(g_cfg.codepage % 7u));
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        ds5250_init(&g_ds[i],
+                    PTCF_PROF_132_GET(&g_cfg, (uint8_t)i) ? DS_MODEL_3477_FC : DS_MODEL_3179_2,
+                    (pano5250_cp_t)(g_cfg.codepage % 7u));
+    }
+    scs_print_init(&g_pr, (pano5250_cp_t)(g_cfg.codepage % 7u),
+                   g_cfg.profiles[PR_SESS_IDX].print_mode ? PRINT_MODE_RAW_9100 : PRINT_MODE_LPR_515,
+                   g_cfg.profiles[PR_SESS_IDX].print_queue, sock_tx_cb, &g_spool_sock);
+
     setup_ui_init(&g_ui);
     setup_ui_sync_from_ptcf(&g_ui, &g_cfg);
 #ifndef HID_NO_MOUSE
@@ -855,8 +1415,6 @@ int main(void)
 
     post_t0 = timer_ms();
     render_post_screen();
-    uart_puts("\r\nG1\r\n");
-
     delay_ms(55u);
 
     ETH_CTRL = ETH_CTRL_TX_EN | ETH_CTRL_RX_EN | ETH_CTRL_MII_MODE;
@@ -891,13 +1449,7 @@ int main(void)
 
         if (g_in_post && (uint32_t)(ms - post_t0) >= POST_DURATION_MS) {
             g_in_post = 0u;
-            apply_ui_settings();
-            if (g_tn.records_rx > 0u) {
-                flush_5250_screen();
-            } else {
-                clear_screen(A_GREEN);
-                render_oia();
-            }
+            repaint_active();
         }
 
 #ifndef HID_NO_MOUSE
@@ -908,7 +1460,7 @@ int main(void)
         }
 #endif
 
-        service_net_and_tn5250();
+        service_net_and_tn5250(ms);
         poll_uart_kbd();
         if (g_usb_slots > 0u && (now - last_usb_cyc) >= 200000u) {
             last_usb_cyc = now;

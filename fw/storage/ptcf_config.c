@@ -47,17 +47,32 @@ void ptcf_set_defaults(ptcf_config_t *cfg)
         cfg->profiles[i].host_ip[1]      = 25u;
         cfg->profiles[i].host_ip[2]      = 50u;
         cfg->profiles[i].host_ip[3]      = 111u;
-        cfg->profiles[i].host_port       = 2323u;
+        cfg->profiles[i].host_port       = (i == 0u) ? 2323u : 5250u;
         cfg->profiles[i].max_btu         = 1033u;
         cfg->profiles[i].pu_type         = 1u; /* PU 2.1 */
         cfg->profiles[i].active_initiate = 1u;
         cfg->profiles[i].idblk           = 0x056u;
         cfg->profiles[i].idnum           = 0x00001u + i;
         cfg->profiles[i].print_port      = 515u;
+        memcpy(cfg->profiles[i].print_queue, "lp", 3);
     }
     cfg->profiles[0].enabled = 1u;
     memcpy(cfg->profiles[0].devname, "CON00", 6);
     memcpy(cfg->profiles[0].cp_name, "PANO5250", 9);
+    for (i = 1u; i < 4u; i++) {
+        cfg->profiles[i].enabled = 1u;
+        memcpy(cfg->profiles[i].devname, "DSP00", 6);
+        cfg->profiles[i].devname[4] = (char)('1' + i);
+        memcpy(cfg->profiles[i].cp_name, "PANO5250", 9);
+    }
+    cfg->profiles[4].enabled    = 0u;
+    cfg->profiles[4].is_printer = 1u;
+    cfg->profiles[4].host_port  = 5250u;
+    cfg->profiles[4].print_mode = 0u;
+    cfg->profiles[4].print_port = 515u;
+    memcpy(cfg->profiles[4].devname, "PRT01", 6);
+    memcpy(cfg->profiles[4].cp_name, "PANO5250", 9);
+    memcpy(cfg->profiles[4].print_queue, "lp", 3);
 }
 
 uint32_t ptcf_serialize(const ptcf_config_t *cfg, uint8_t *out, uint32_t out_max)

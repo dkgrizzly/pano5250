@@ -54,6 +54,11 @@ pano5250_key_event_t pano5250_hid_translate(uint8_t is_122key, uint8_t mods, uin
         ev.value = (uint8_t)(usage - 0x1Eu);
         return ev;
     }
+    /* Alt+J cycles to the next enabled session */
+    if (alt && usage == 0x0Du) {
+        ev.kind = KEY_ACT_SESS_NEXT;
+        return ev;
+    }
     /* Alt+S or dedicated menu key opens IBM 3488 Setup Mode */
     if ((alt && usage == 0x16u) || usage == 0x65u) {
         ev.kind = KEY_ACT_SETUP;

@@ -139,6 +139,27 @@ void setup_ui_init(setup_ui_t *ui)
     ui->max_btu      = 1033u;
     ui->host_ip[0]   = 10u; ui->host_ip[1]   = 25u; ui->host_ip[2]   = 50u; ui->host_ip[3]   = 111u;
     ui->host_port    = 2323u;
+    for (int s = 0; s < 4; s++) {
+        ui->sess_enabled[s]   = 1u;
+        ui->sess_host_ip[s][0] = 10u;
+        ui->sess_host_ip[s][1] = 25u;
+        ui->sess_host_ip[s][2] = 50u;
+        ui->sess_host_ip[s][3] = 111u;
+        ui->sess_host_port[s] = (s == 0) ? 2323u : 5250u;
+        ui->sess_mode_132[s]  = 0u;
+        if (s == 0) {
+            memcpy(ui->sess_devname[s], "CON00", 6);
+        } else {
+            memcpy(ui->sess_devname[s], "DSP00", 6);
+            ui->sess_devname[s][4] = (char)('1' + s);
+        }
+    }
+    ui->pr_enabled    = 0u;
+    ui->pr_host_ip[0] = 10u; ui->pr_host_ip[1] = 25u; ui->pr_host_ip[2] = 50u; ui->pr_host_ip[3] = 111u;
+    ui->pr_host_port  = 5250u;
+    memcpy(ui->pr_devname, "PRT01", 6);
+    ui->pr_port       = 515u;
+    memcpy(ui->pr_queue, "lp", 3);
     ui->static_ip[0] = 10u; ui->static_ip[1] = 25u; ui->static_ip[2] = 50u; ui->static_ip[3] = 246u;
     ui->netmask[0]   = 255u; ui->netmask[1]  = 255u; ui->netmask[2]  = 252u; ui->netmask[3]  = 0u;
     ui->gateway[0]   = 10u; ui->gateway[1]   = 25u; ui->gateway[2]   = 48u; ui->gateway[3]   = 1u;
@@ -148,6 +169,7 @@ void setup_ui_init(setup_ui_t *ui)
 
 void setup_ui_sync_from_ptcf(setup_ui_t *ui, const ptcf_config_t *cfg)
 {
+    int s;
     ui->palette      = (uint8_t)(cfg->palette & 3u);
     ui->scanlines    = (uint8_t)(cfg->scanlines != 0u);
     ui->mode_132     = (uint8_t)(cfg->mode_132 != 0u);
@@ -161,17 +183,38 @@ void setup_ui_sync_from_ptcf(setup_ui_t *ui, const ptcf_config_t *cfg)
     ui->pu_type      = (uint8_t)(cfg->profiles[0].pu_type != 0u);
     ui->sap          = cfg->profiles[0].local_sap;
     ui->max_btu      = cfg->profiles[0].max_btu ? cfg->profiles[0].max_btu : 1033u;
-    ui->print_mode   = (uint8_t)(cfg->profiles[0].print_mode != 0u);
     ui->host_port    = cfg->profiles[0].host_port ? cfg->profiles[0].host_port : 2323u;
     memcpy(ui->static_ip, cfg->static_ip, 4);
     memcpy(ui->netmask,   cfg->netmask,   4);
     memcpy(ui->gateway,   cfg->gateway,   4);
     memcpy(ui->dns_ip,    cfg->dns_ip,    4);
     memcpy(ui->host_ip,   cfg->profiles[0].host_ip, 4);
+
+    for (s = 0; s < 4; s++) {
+        ui->sess_enabled[s]  = (uint8_t)(cfg->profiles[s].enabled != 0u);
+        memcpy(ui->sess_host_ip[s], cfg->profiles[s].host_ip, 4);
+        ui->sess_host_port[s] = cfg->profiles[s].host_port ? cfg->profiles[s].host_port : (s == 0 ? 2323u : 5250u);
+        memcpy(ui->sess_devname[s], cfg->profiles[s].devname, sizeof(ui->sess_devname[s]));
+        ui->sess_devname[s][10] = '\0';
+        ui->sess_mode_132[s] = (uint8_t)PTCF_PROF_132_GET(cfg, (uint8_t)s);
+    }
+
+    ui->pr_enabled   = (uint8_t)(cfg->profiles[4].enabled != 0u);
+    memcpy(ui->pr_host_ip, cfg->profiles[4].host_ip, 4);
+    ui->pr_host_port = cfg->profiles[4].host_port ? cfg->profiles[4].host_port : 5250u;
+    memcpy(ui->pr_devname, cfg->profiles[4].devname, sizeof(ui->pr_devname));
+    ui->pr_devname[10] = '\0';
+    ui->print_mode   = (uint8_t)(cfg->profiles[4].print_mode != 0u);
+    memcpy(ui->pr_ip, cfg->profiles[4].print_ip, 4);
+    ui->pr_port      = cfg->profiles[4].print_port ? cfg->profiles[4].print_port : (ui->print_mode ? 9100u : 515u);
+    memcpy(ui->pr_queue, cfg->profiles[4].print_queue, sizeof(ui->pr_queue));
+    ui->pr_queue[15] = '\0';
+    if (ui->pr_queue[0] == '\0') memcpy(ui->pr_queue, "lp", 3);
 }
 
 void setup_ui_sync_to_ptcf(const setup_ui_t *ui, ptcf_config_t *cfg)
 {
+    int s;
     cfg->palette    = (uint8_t)(ui->palette & 3u);
     cfg->scanlines  = ui->scanlines;
     cfg->mode_132   = ui->mode_132;
@@ -189,21 +232,49 @@ void setup_ui_sync_to_ptcf(const setup_ui_t *ui, ptcf_config_t *cfg)
     cfg->profiles[0].pu_type    = ui->pu_type;
     cfg->profiles[0].local_sap  = ui->sap;
     cfg->profiles[0].max_btu    = ui->max_btu;
-    cfg->profiles[0].print_mode = ui->print_mode;
-    cfg->profiles[0].host_port  = ui->host_port;
-    memcpy(cfg->profiles[0].host_ip, ui->host_ip, 4);
+
+    for (s = 0; s < 4; s++) {
+        cfg->profiles[s].enabled    = ui->sess_enabled[s];
+        cfg->profiles[s].is_printer = 0u;
+        cfg->profiles[s].xport      = (uint8_t)(ui->transport & 3u);
+        memcpy(cfg->profiles[s].host_ip, ui->sess_host_ip[s], 4);
+        cfg->profiles[s].host_port  = ui->sess_host_port[s];
+        memcpy(cfg->profiles[s].devname, ui->sess_devname[s], sizeof(cfg->profiles[s].devname));
+        cfg->profiles[s].devname[10] = '\0';
+        PTCF_PROF_132_SET(cfg, (uint8_t)s, ui->sess_mode_132[s]);
+    }
+    /* Keep backward compatibility when a caller edited legacy top-level host_ip/host_port */
+    if (memcmp(ui->host_ip, cfg->profiles[0].host_ip, 4) != 0 && ui->sess_host_ip[0][0] == 10u &&
+        ui->sess_host_ip[0][1] == 25u && ui->sess_host_ip[0][2] == 50u && ui->sess_host_ip[0][3] == 111u) {
+        memcpy(cfg->profiles[0].host_ip, ui->host_ip, 4);
+    }
+    if (ui->host_port != cfg->profiles[0].host_port && ui->sess_host_port[0] == 2323u) {
+        cfg->profiles[0].host_port = ui->host_port;
+    }
+
+    cfg->profiles[4].enabled    = ui->pr_enabled;
+    cfg->profiles[4].is_printer = 1u;
+    memcpy(cfg->profiles[4].host_ip, ui->pr_host_ip, 4);
+    cfg->profiles[4].host_port  = ui->pr_host_port;
+    memcpy(cfg->profiles[4].devname, ui->pr_devname, sizeof(cfg->profiles[4].devname));
+    cfg->profiles[4].devname[10] = '\0';
+    cfg->profiles[4].print_mode = ui->print_mode;
+    memcpy(cfg->profiles[4].print_ip, ui->pr_ip, 4);
+    cfg->profiles[4].print_port = ui->pr_port;
+    memcpy(cfg->profiles[4].print_queue, ui->pr_queue, sizeof(cfg->profiles[4].print_queue));
+    cfg->profiles[4].print_queue[15] = '\0';
 }
 
 static uint8_t page_item_count(setup_page_t page)
 {
     switch (page) {
         case SETUP_PAGE_MAIN:     return 6;
-        case SETUP_PAGE_SESSIONS: return 4;
+        case SETUP_PAGE_SESSIONS: return 6;
         case SETUP_PAGE_NETWORK:  return 6;
         case SETUP_PAGE_SNA_DLSW: return 2;
         case SETUP_PAGE_DISPLAY:  return 6;
         case SETUP_PAGE_KEYBOARD: return 2;
-        case SETUP_PAGE_PRINTER:  return 1;
+        case SETUP_PAGE_PRINTER:  return 8;
         default:                  return 1;
     }
 }
@@ -226,10 +297,38 @@ static void start_edit_port(setup_ui_t *ui, uint16_t port)
     ui->status_kind = 0u;
 }
 
+static void start_edit_text(setup_ui_t *ui, const char *s, uint8_t max_len)
+{
+    uint8_t n = 0u;
+    while (s[n] != '\0' && n < max_len && n < (uint8_t)(sizeof(ui->edit_buf) - 1u)) {
+        ui->edit_buf[n] = s[n];
+        n++;
+    }
+    ui->edit_buf[n] = '\0';
+    ui->edit_len    = n;
+    ui->edit_active = 1u;
+    ui->status_kind = 0u;
+}
+
+static uint8_t is_text_edit_field(const setup_ui_t *ui)
+{
+    if (ui->page == SETUP_PAGE_SESSIONS && ui->cursor_item == 4u) return 1u;
+    if (ui->page == SETUP_PAGE_PRINTER && (ui->cursor_item == 3u || ui->cursor_item == 7u)) return 1u;
+    return 0u;
+}
+
+static uint8_t is_port_edit_field(const setup_ui_t *ui)
+{
+    if (ui->page == SETUP_PAGE_SESSIONS && ui->cursor_item == 3u) return 1u;
+    if (ui->page == SETUP_PAGE_PRINTER && (ui->cursor_item == 2u || ui->cursor_item == 6u)) return 1u;
+    return 0u;
+}
+
 static void commit_edit(setup_ui_t *ui)
 {
     uint8_t ip[4];
     uint16_t port = 0u;
+    uint8_t s = (uint8_t)(ui->active_sess & 3u);
     int ok = 0;
     ui->edit_buf[ui->edit_len] = '\0';
     ui->edit_active = 0u;
@@ -237,12 +336,51 @@ static void commit_edit(setup_ui_t *ui)
     if (ui->page == SETUP_PAGE_SESSIONS) {
         if (ui->cursor_item == 2u) {
             if (parse_ip(ui->edit_buf, ip) == 0) {
-                memcpy(ui->host_ip, ip, 4);
+                memcpy(ui->sess_host_ip[s], ip, 4);
+                if (s == 0u) memcpy(ui->host_ip, ip, 4);
                 ok = 1;
             }
         } else if (ui->cursor_item == 3u) {
             if (parse_port(ui->edit_buf, &port) == 0) {
-                ui->host_port = port;
+                ui->sess_host_port[s] = port;
+                if (s == 0u) ui->host_port = port;
+                ok = 1;
+            }
+        } else if (ui->cursor_item == 4u) {
+            if (ui->edit_len <= 10u) {
+                memcpy(ui->sess_devname[s], ui->edit_buf, ui->edit_len + 1u);
+                ok = 1;
+            }
+        }
+    } else if (ui->page == SETUP_PAGE_PRINTER) {
+        if (ui->cursor_item == 1u) {
+            if (parse_ip(ui->edit_buf, ip) == 0) {
+                memcpy(ui->pr_host_ip, ip, 4);
+                ok = 1;
+            }
+        } else if (ui->cursor_item == 2u) {
+            if (parse_port(ui->edit_buf, &port) == 0) {
+                ui->pr_host_port = port;
+                ok = 1;
+            }
+        } else if (ui->cursor_item == 3u) {
+            if (ui->edit_len <= 10u) {
+                memcpy(ui->pr_devname, ui->edit_buf, ui->edit_len + 1u);
+                ok = 1;
+            }
+        } else if (ui->cursor_item == 5u) {
+            if (parse_ip(ui->edit_buf, ip) == 0) {
+                memcpy(ui->pr_ip, ip, 4);
+                ok = 1;
+            }
+        } else if (ui->cursor_item == 6u) {
+            if (parse_port(ui->edit_buf, &port) == 0) {
+                ui->pr_port = port;
+                ok = 1;
+            }
+        } else if (ui->cursor_item == 7u) {
+            if (ui->edit_len > 0u && ui->edit_len <= 15u) {
+                memcpy(ui->pr_queue, ui->edit_buf, ui->edit_len + 1u);
                 ok = 1;
             }
         }
@@ -260,13 +398,26 @@ static void commit_edit(setup_ui_t *ui)
 
 void setup_ui_handle_char(setup_ui_t *ui, char ch)
 {
+    uint8_t is_txt = is_text_edit_field(ui);
     if (!ui->edit_active) return;
     if (ui->edit_len >= (uint8_t)(sizeof(ui->edit_buf) - 1u)) return;
+    if (is_txt) {
+        uint8_t max_len = (ui->page == SETUP_PAGE_PRINTER && ui->cursor_item == 7u) ? 15u : 10u;
+        if (ui->edit_len >= max_len) return;
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+            if (max_len == 10u && ch >= 'a' && ch <= 'z') ch = (char)(ch - ('a' - 'A'));
+            ui->edit_buf[ui->edit_len++] = ch;
+            ui->edit_buf[ui->edit_len]   = '\0';
+            ui->dirty = 1u;
+        }
+        return;
+    }
     if (ch >= '0' && ch <= '9') {
         ui->edit_buf[ui->edit_len++] = ch;
         ui->edit_buf[ui->edit_len]   = '\0';
         ui->dirty = 1u;
-    } else if (ch == '.' && !(ui->page == SETUP_PAGE_SESSIONS && ui->cursor_item == 3u)) {
+    } else if (ch == '.' && !is_port_edit_field(ui)) {
         ui->edit_buf[ui->edit_len++] = ch;
         ui->edit_buf[ui->edit_len]   = '\0';
         ui->dirty = 1u;
@@ -365,32 +516,93 @@ void setup_ui_handle_key(setup_ui_t *ui, setup_key_t key)
             else ui->max_btu = 521u;
         }
     } else if (ui->page == SETUP_PAGE_PRINTER) {
-        ui->print_mode = (uint8_t)(ui->print_mode ^ 1);
-    } else if (ui->page == SETUP_PAGE_SESSIONS) {
         if (ui->cursor_item == 0u) {
-            ui->active_sess = (uint8_t)((ui->active_sess + 1u) & 7u);
-        } else if (ui->cursor_item == 1u) {
-            ui->transport = (uint8_t)((ui->transport + 1u) & 3u);
+            ui->pr_enabled = (uint8_t)(ui->pr_enabled ^ 1u);
+        } else if (ui->cursor_item == 4u) {
+            ui->print_mode = (uint8_t)(ui->print_mode ^ 1u);
+            ui->pr_port    = ui->print_mode ? 9100u : 515u;
         } else if (key == SETUP_KEY_ENTER) {
-            if (ui->cursor_item == 2u) start_edit_ip(ui, ui->host_ip);
-            else if (ui->cursor_item == 3u) start_edit_port(ui, ui->host_port);
+            if (ui->cursor_item == 1u) start_edit_ip(ui, ui->pr_host_ip);
+            else if (ui->cursor_item == 2u) start_edit_port(ui, ui->pr_host_port);
+            else if (ui->cursor_item == 3u) start_edit_text(ui, ui->pr_devname, 10u);
+            else if (ui->cursor_item == 5u) start_edit_ip(ui, ui->pr_ip);
+            else if (ui->cursor_item == 6u) start_edit_port(ui, ui->pr_port);
+            else if (ui->cursor_item == 7u) start_edit_text(ui, ui->pr_queue, 15u);
+        }
+    } else if (ui->page == SETUP_PAGE_SESSIONS) {
+        uint8_t s = (uint8_t)(ui->active_sess & 3u);
+        if (ui->cursor_item == 0u) {
+            ui->active_sess = (uint8_t)((s + (key == SETUP_KEY_LEFT ? 3u : 1u)) & 3u);
+        } else if (ui->cursor_item == 1u) {
+            ui->sess_enabled[s] = (uint8_t)(ui->sess_enabled[s] ^ 1u);
+        } else if (ui->cursor_item == 5u) {
+            ui->sess_mode_132[s] = (uint8_t)(ui->sess_mode_132[s] ^ 1u);
+        } else if (key == SETUP_KEY_ENTER) {
+            if (ui->cursor_item == 2u) start_edit_ip(ui, ui->sess_host_ip[s]);
+            else if (ui->cursor_item == 3u) start_edit_port(ui, ui->sess_host_port[s]);
+            else if (ui->cursor_item == 4u) start_edit_text(ui, ui->sess_devname[s], 10u);
         }
     }
 }
 
-static void render_ip_row(const setup_ui_t *ui, uint16_t *cells16,
-                          volatile uint32_t *mmio32, int row, uint8_t item_idx,
-                          const char *label, const uint8_t ip[4], uint8_t editable)
+__attribute__((noinline)) static void render_row_str(const setup_ui_t *ui,
+                                                     uint16_t *cells16,
+                                                     volatile uint32_t *mmio32,
+                                                     int row, int item_idx,
+                                                     const char *label,
+                                                     const char *val,
+                                                     uint8_t val_attr)
 {
-    char buf[20];
-    uint8_t la = (ui->cursor_item == item_idx) ? ATTR_RI_TURQ : ATTR_GREEN;
+    uint8_t la = (item_idx >= 0 && ui->cursor_item == (uint8_t)item_idx) ? ATTR_RI_TURQ : ATTR_GREEN;
     put_str(cells16, mmio32, row, 10, la, label);
+    if (val) put_str(cells16, mmio32, row, 26, val_attr, val);
+}
+
+__attribute__((noinline)) static void render_edit_field(const setup_ui_t *ui,
+                                                        uint16_t *cells16,
+                                                        volatile uint32_t *mmio32,
+                                                        int row, uint8_t item_idx,
+                                                        const char *label,
+                                                        const char *val,
+                                                        uint8_t editable)
+{
     if (ui->edit_active && ui->cursor_item == item_idx) {
-        put_str(cells16, mmio32, row, 26, ATTR_RI_YELLOW, ui->edit_buf);
+        render_row_str(ui, cells16, mmio32, row, (int)item_idx, label, ui->edit_buf, ATTR_RI_YELLOW);
         set_cell(cells16, mmio32, row * SETUP_COLS + 26 + ui->edit_len, CELL(ATTR_RI_YELLOW, '_'));
     } else {
-        fmt_ip(ip, buf);
-        put_str(cells16, mmio32, row, 26, editable ? ATTR_YELLOW : ATTR_TURQ, buf);
+        render_row_str(ui, cells16, mmio32, row, (int)item_idx, label, val,
+                       editable ? ATTR_YELLOW : ATTR_TURQ);
+    }
+}
+
+__attribute__((noinline)) static void render_ip_row(const setup_ui_t *ui,
+                                                    uint16_t *cells16,
+                                                    volatile uint32_t *mmio32,
+                                                    int row, uint8_t item_idx,
+                                                    const char *label,
+                                                    const uint8_t ip[4],
+                                                    uint8_t editable)
+{
+    char buf[20];
+    fmt_ip(ip, buf);
+    render_edit_field(ui, cells16, mmio32, row, item_idx, label, buf, editable);
+}
+
+__attribute__((noinline)) static void render_port_row(const setup_ui_t *ui,
+                                                      uint16_t *cells16,
+                                                      volatile uint32_t *mmio32,
+                                                      int row, uint8_t item_idx,
+                                                      const char *label,
+                                                      uint16_t port,
+                                                      uint8_t show_broker_hint)
+{
+    char buf[8];
+    int p = 0;
+    fmt_u16(port, buf, &p);
+    buf[p] = '\0';
+    render_edit_field(ui, cells16, mmio32, row, item_idx, label, buf, 1u);
+    if (show_broker_hint && !(ui->edit_active && ui->cursor_item == item_idx) && port == 5250u) {
+        put_str(cells16, mmio32, row, 32, ATTR_WHITE, "(Broker)");
     }
 }
 
@@ -399,12 +611,12 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
                                  volatile uint32_t *mmio32)
 {
     static const char *const main_items[6] = {
-        "1. Session Profiles (1-8)",
+        "1. Session Profiles (1-4)",
         "2. Network (IP / DHCP / Transport)",
         "3. SNA / DLSw Controller",
         "4. Display (Palette / Scanline / Debug)",
         "5. Keyboard & EBCDIC Codepage",
-        "6. Printer Output (LPR / TCP 9100)"
+        "6. Printer Session (IBM-3812-1 / LPR)"
     };
     static const char *const pal_names[4]   = { "7-COLOR", "GREEN P39", "AMBER", "MONO WHITE" };
     static const char *const cp_names[7]    = { "CP037", "CP1140", "CP500", "CP285", "CP273", "CP297", "CP1148" };
@@ -427,24 +639,16 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
         }
     } else if (ui->page == SETUP_PAGE_DISPLAY) {
         put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Display Settings:");
-        put_str(cells16, mmio32, 6, 10, ui->cursor_item == 0 ? ATTR_RI_TURQ : ATTR_GREEN, "Palette     :");
-        put_str(cells16, mmio32, 6, 26, ATTR_YELLOW, pal_names[ui->palette & 3]);
-        put_str(cells16, mmio32, 8, 10, ui->cursor_item == 1 ? ATTR_RI_TURQ : ATTR_GREEN, "Scanlines   :");
-        put_str(cells16, mmio32, 8, 26, ATTR_YELLOW, ui->scanlines ? "ON" : "OFF");
-        put_str(cells16, mmio32, 10, 10, ui->cursor_item == 2 ? ATTR_RI_TURQ : ATTR_GREEN, "Default Grid:");
-        put_str(cells16, mmio32, 10, 26, ATTR_YELLOW, ui->mode_132 ? "28x132" : "25x80");
-        put_str(cells16, mmio32, 12, 10, ui->cursor_item == 3 ? ATTR_RI_TURQ : ATTR_GREEN, "Cursor Style:");
-        put_str(cells16, mmio32, 12, 26, ATTR_YELLOW, ui->cursor_blk ? "BLOCK" : "UNDERLINE");
-        put_str(cells16, mmio32, 14, 10, ui->cursor_item == 4 ? ATTR_RI_TURQ : ATTR_GREEN, "Keyclick    :");
-        put_str(cells16, mmio32, 14, 26, ATTR_YELLOW, ui->keyclick ? "ON" : "OFF");
-        put_str(cells16, mmio32, 16, 10, ui->cursor_item == 5 ? ATTR_RI_TURQ : ATTR_GREEN, "Debug OIA   :");
-        put_str(cells16, mmio32, 16, 26, ATTR_YELLOW, ui->debug_oia ? "ON" : "OFF");
+        render_row_str(ui, cells16, mmio32,  6, 0, "Palette     :", pal_names[ui->palette & 3], ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32,  8, 1, "Scanlines   :", ui->scanlines ? "ON" : "OFF", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 10, 2, "Default Grid:", ui->mode_132 ? "28x132" : "25x80", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 12, 3, "Cursor Style:", ui->cursor_blk ? "BLOCK" : "UNDERLINE", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 14, 4, "Keyclick    :", ui->keyclick ? "ON" : "OFF", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 16, 5, "Debug OIA   :", ui->debug_oia ? "ON" : "OFF", ATTR_YELLOW);
     } else if (ui->page == SETUP_PAGE_KEYBOARD) {
         put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Keyboard & Codepage Settings:");
-        put_str(cells16, mmio32, 6, 10, ui->cursor_item == 0 ? ATTR_RI_TURQ : ATTR_GREEN, "Keyboard    :");
-        put_str(cells16, mmio32, 6, 26, ATTR_YELLOW, ui->kbd_122 ? "IBM 122-KEY" : "PC 104-KEY");
-        put_str(cells16, mmio32, 8, 10, ui->cursor_item == 1 ? ATTR_RI_TURQ : ATTR_GREEN, "Codepage    :");
-        put_str(cells16, mmio32, 8, 26, ATTR_YELLOW, cp_names[ui->codepage_idx % 7]);
+        render_row_str(ui, cells16, mmio32, 6, 0, "Keyboard    :", ui->kbd_122 ? "IBM 122-KEY" : "PC 104-KEY", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 8, 1, "Codepage    :", cp_names[ui->codepage_idx % 7], ATTR_YELLOW);
     } else if (ui->page == SETUP_PAGE_NETWORK) {
         const uint8_t *show_ip   = ui->dhcp ? ui->live_ip   : ui->static_ip;
         const uint8_t *show_mask = ui->dhcp ? ui->live_mask : ui->netmask;
@@ -452,10 +656,8 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
         const uint8_t *show_dns  = ui->dhcp ? ui->live_dns  : ui->dns_ip;
         uint8_t ed = (uint8_t)(!ui->dhcp);
         put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Network Settings:");
-        put_str(cells16, mmio32, 6, 10, ui->cursor_item == 0 ? ATTR_RI_TURQ : ATTR_GREEN, "IP Mode     :");
-        put_str(cells16, mmio32, 6, 26, ATTR_YELLOW, ui->dhcp ? "DHCP" : "STATIC");
-        put_str(cells16, mmio32, 8, 10, ui->cursor_item == 1 ? ATTR_RI_TURQ : ATTR_GREEN, "Transport   :");
-        put_str(cells16, mmio32, 8, 26, ATTR_YELLOW, xport_names[ui->transport & 3]);
+        render_row_str(ui, cells16, mmio32, 6, 0, "IP Mode     :", ui->dhcp ? "DHCP" : "STATIC", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 8, 1, "Transport   :", xport_names[ui->transport & 3], ATTR_YELLOW);
         render_ip_row(ui, cells16, mmio32, 10, 2u, "IP Address  :", show_ip,   ed);
         render_ip_row(ui, cells16, mmio32, 12, 3u, "Netmask     :", show_mask, ed);
         render_ip_row(ui, cells16, mmio32, 14, 4u, "Gateway     :", show_gw,   ed);
@@ -465,54 +667,57 @@ static void setup_ui_render_impl(const setup_ui_t *ui,
         }
     } else if (ui->page == SETUP_PAGE_SNA_DLSW) {
         put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "SNA / DLSw Controller Settings:");
-        put_str(cells16, mmio32, 6, 10, ui->cursor_item == 0 ? ATTR_RI_TURQ : ATTR_GREEN, "PU Profile  :");
-        put_str(cells16, mmio32, 6, 26, ATTR_YELLOW, ui->pu_type ? "PU 2.1 (5494 XID3)" : "PU 2.0 (5394 XID0)");
-        put_str(cells16, mmio32, 8, 10, ui->cursor_item == 1 ? ATTR_RI_TURQ : ATTR_GREEN, "Max BTU     :");
-        put_str(cells16, mmio32, 8, 26, ATTR_YELLOW,
-                ui->max_btu == 521 ? "521" : (ui->max_btu == 1033 ? "1033" : "2057"));
+        render_row_str(ui, cells16, mmio32, 6, 0, "PU Profile  :",
+                       ui->pu_type ? "PU 2.1 (5494 XID3)" : "PU 2.0 (5394 XID0)", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 8, 1, "Max BTU     :",
+                       ui->max_btu == 521 ? "521" : (ui->max_btu == 1033 ? "1033" : "2057"), ATTR_YELLOW);
     } else if (ui->page == SETUP_PAGE_PRINTER) {
-        put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Printer Output Settings:");
-        put_str(cells16, mmio32, 6, 10, ATTR_RI_TURQ, "Spool Target:");
-        put_str(cells16, mmio32, 6, 26, ATTR_YELLOW, ui->print_mode ? "RAW TCP 9100" : "LPR RFC1179 (515)");
+        put_str(cells16, mmio32, 3, 6, ATTR_TURQ, "Background Printer Session (IBM-3812-1):");
+        render_row_str(ui, cells16, mmio32, 5, 0, "Printer Sess:", ui->pr_enabled ? "ENABLED" : "DISABLED", ATTR_YELLOW);
+        render_ip_row(ui, cells16, mmio32, 7, 1u, "Host IP     :", ui->pr_host_ip, 1u);
+        render_port_row(ui, cells16, mmio32, 9, 2u, "Host Port   :", ui->pr_host_port, 1u);
+        render_edit_field(ui, cells16, mmio32, 11, 3u, "Device Name :",
+                          ui->pr_devname[0] ? ui->pr_devname : "(auto)", 1u);
+        render_row_str(ui, cells16, mmio32, 13, 4, "Output Mode :",
+                       ui->print_mode ? "RAW TCP (9100)" : "LPR RFC1179 (515)", ATTR_YELLOW);
+        render_ip_row(ui, cells16, mmio32, 15, 5u, "Printer IP  :", ui->pr_ip, 1u);
+        render_port_row(ui, cells16, mmio32, 17, 6u, "Printer Port:", ui->pr_port, 0u);
+        render_edit_field(ui, cells16, mmio32, 19, 7u, "LPR Queue   :",
+                          ui->pr_queue[0] ? ui->pr_queue : "lp", (uint8_t)(!ui->print_mode));
     } else {
-        int pp = 0;
-        put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Session Profiles (Fallback / Static):");
-        put_str(cells16, mmio32, 6, 10, ui->cursor_item == 0 ? ATTR_RI_TURQ : ATTR_GREEN, "Active Sess :");
-        set_cell(cells16, mmio32, 6 * SETUP_COLS + 26, CELL(ATTR_YELLOW, (char)('1' + (ui->active_sess & 7))));
-        put_str(cells16, mmio32, 8, 10, ui->cursor_item == 1 ? ATTR_RI_TURQ : ATTR_GREEN, "Transport   :");
-        put_str(cells16, mmio32, 8, 26, ATTR_YELLOW, xport_names[ui->transport & 3]);
-        render_ip_row(ui, cells16, mmio32, 10, 2u, "Host IP     :", ui->host_ip, 1u);
-        put_str(cells16, mmio32, 12, 10, ui->cursor_item == 3 ? ATTR_RI_TURQ : ATTR_GREEN, "Host Port   :");
-        if (ui->edit_active && ui->cursor_item == 3u) {
-            put_str(cells16, mmio32, 12, 26, ATTR_RI_YELLOW, ui->edit_buf);
-            set_cell(cells16, mmio32, 12 * SETUP_COLS + 26 + ui->edit_len, CELL(ATTR_RI_YELLOW, '_'));
-        } else {
-            fmt_u16(ui->host_port, pbuf, &pp);
-            pbuf[pp] = '\0';
-            put_str(cells16, mmio32, 12, 26, ATTR_YELLOW, pbuf);
-        }
-        put_str(cells16, mmio32, 15, 10, ATTR_TURQ, "Provisioning:");
+        uint8_t s = (uint8_t)(ui->active_sess & 3u);
+        char snum[2] = { (char)('1' + s), '\0' };
+        put_str(cells16, mmio32, 4, 6, ATTR_TURQ, "Display Session Profiles (1-4):");
+        render_row_str(ui, cells16, mmio32, 6, 0, "Session Slot:", snum, ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 8, 1, "Enabled     :", ui->sess_enabled[s] ? "YES" : "NO", ATTR_YELLOW);
+        render_ip_row(ui, cells16, mmio32, 10, 2u, "Host IP     :", ui->sess_host_ip[s], 1u);
+        render_port_row(ui, cells16, mmio32, 12, 3u, "Host Port   :", ui->sess_host_port[s], 1u);
+        render_edit_field(ui, cells16, mmio32, 14, 4u, "Device Name :",
+                          ui->sess_devname[s][0] ? ui->sess_devname[s] : "(auto)", 1u);
+        render_row_str(ui, cells16, mmio32, 16, 5, "Model       :",
+                       ui->sess_mode_132[s] ? "IBM-3477-FC (27x132)" : "IBM-3179-2 (24x80)", ATTR_YELLOW);
+        render_row_str(ui, cells16, mmio32, 18, -1, "Provisioning:",
+                       ui->broker_active ? NULL : "FLASH / STATIC", ATTR_WHITE);
         if (ui->broker_active) {
             char bp[20];
-            int bpos = 0;
+            int bpos, pp = 0;
             fmt_ip(ui->broker_ip, bp);
-            put_str(cells16, mmio32, 15, 26, ATTR_GREEN, "PANOS38 ");
-            put_str(cells16, mmio32, 15, 34, ATTR_GREEN, bp);
+            put_str(cells16, mmio32, 18, 26, ATTR_GREEN, "PANOS38 ");
+            put_str(cells16, mmio32, 18, 34, ATTR_GREEN, bp);
             bpos = (int)strlen(bp);
-            set_cell(cells16, mmio32, 15 * SETUP_COLS + 34 + bpos, CELL(ATTR_GREEN, ':'));
-            pp = 0;
+            set_cell(cells16, mmio32, 18 * SETUP_COLS + 34 + bpos, CELL(ATTR_GREEN, ':'));
             fmt_u16(ui->broker_port, pbuf, &pp);
             pbuf[pp] = '\0';
-            put_str(cells16, mmio32, 15, 35 + bpos, ATTR_GREEN, pbuf);
-        } else {
-            put_str(cells16, mmio32, 15, 26, ATTR_WHITE, "FLASH / STATIC");
+            put_str(cells16, mmio32, 18, 35 + bpos, ATTR_GREEN, pbuf);
         }
     }
 
     if (ui->edit_active) {
-        put_str(cells16, mmio32, 20, 6, ATTR_WHITE, "Type digits/dot  Backspace=Del  Enter=Accept  Esc=Cancel");
+        put_str(cells16, mmio32, 21, 6, ATTR_WHITE, is_text_edit_field(ui)
+                ? "Type chars  Backspace=Del  Enter=Accept  Esc=Cancel"
+                : "Type digits/dot  Backspace=Del  Enter=Accept  Esc=Cancel");
     } else {
-        put_str(cells16, mmio32, 20, 6, ATTR_WHITE, "Up/Down=Move  Enter/Left/Right=Change  F10=Save  F3/Esc=Back");
+        put_str(cells16, mmio32, 21, 6, ATTR_WHITE, "Up/Down=Move  Enter/Left/Right=Change  F10=Save  F3/Esc=Back");
     }
 
     /* Clean OIA row 24 */

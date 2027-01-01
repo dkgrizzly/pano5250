@@ -16,6 +16,8 @@ module g1_clk_vga (
     input  wire       osc_clk,
     input  wire       rst,
     output wire       sys_clk,
+    output wire       clk_50_o,
+    output wire       clk_100_o,
     output wire       pix_clk,
     output wire       dcm_locked,
     output wire       usb_dcm_locked,
@@ -166,8 +168,10 @@ module g1_clk_vga (
 
     BUFG u_bufg_24 (.I(clk_24_raw), .O(clk_24));
 
-    assign sys_clk  = clk_25;
-    assign idt_iclk = clk_24;
+    assign sys_clk   = clk_25;
+    assign clk_50_o  = clk_50;
+    assign clk_100_o = clk_100;
+    assign idt_iclk  = clk_24;
 
     (* KEEP = "TRUE" *)
     FDCE #(.INIT(1'b0)) u_pix_clk_25_ff (
