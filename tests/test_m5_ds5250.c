@@ -30,7 +30,7 @@ int main(void)
     {
         uint8_t stream[] = {
             0x04, 0x40,                               /* Clear Unit 24x80 */
-            0x04, 0x11, 0x20, 0x04,                   /* WTD: unlock kbd + bell */
+            0x04, 0x11, 0x20, 0x06,                   /* WTD: unlock kbd + bell */
             0x11, 0x01, 0x05, 0xC1, 0xC2, 0xC3,       /* SBA (1,5) "ABC" */
             0x11, 0x02, 0x02,                         /* SBA (2,2) */
             0x1D, 0x40, 0x00, 0x24, 0x00, 0x08,       /* SF: 8-byte UL field */
@@ -59,8 +59,13 @@ int main(void)
         rlen = ds5250_handle_key(ds, k, reply, sizeof(reply));
         check("MDT reply len", rlen == 3 + 3 + 8);
         check("MDT AID Enter", reply[2] == AID_ENTER);
+        check("MDT locks kbd", ds->kbd_locked == 1u);
         check("MDT char U", pano5250_ebcdic_to_glyph(CP_037, reply[6]) == 'U');
         check("MDT char S", pano5250_ebcdic_to_glyph(CP_037, reply[7]) == 'S');
+        /* Subsequent AID while locked must be ignored */
+        rlen = ds5250_handle_key(ds, k, reply, sizeof(reply));
+        check("locked AID ignored", rlen == 0);
+        ds->kbd_locked = 0u;
     }
 
     /* 3. ENPTUI mouse click on OK button emits PF1 AID */
@@ -112,7 +117,7 @@ int main(void)
     {
         uint8_t no_ic[] = {
             0x04, 0x40,                               /* Clear Unit 24x80 */
-            0x04, 0x11, 0x20, 0x00,                   /* WTD: unlock kbd, NO IC */
+            0x04, 0x11, 0x20, 0x02,                   /* WTD: unlock kbd, NO IC */
             0x11, 0x02, 0x05,                         /* SBA (2,5) */
             0x1D, 0x00, 0x00, 0x20, 0x00, 0x04,       /* output-only? Wait: test bypass bit */
             0x11, 0x05, 0x10,                         /* SBA (5,16) */
@@ -169,6 +174,49 @@ int main(void)
         check("qc pw reply len", rlen == 3 + 3 + 10);
         check("qc pw SECOFR cp037", memcmp(reply + 6, exp, 6) == 0);
         check("qc pw null padded", reply[12] == 0x00u && reply[15] == 0x00u);
+    }
+
+    /* 10. WTD CC1/CC2 keyboard lock, message waiting, READ_MDT unlock, and CMD_ROLL chaining */
+    {
+        uint8_t lock_only[] = {0x04, 0x11, 0x20, 0x00}; /* CC1=0x20 lock, CC2=0x00 */
+        uint8_t unlock_only[] = {0x04, 0x11, 0x20, 0x02}; /* CC1=0x20 lock, CC2=0x02 unlock */
+        uint8_t msg_on[] = {0x04, 0x11, 0x00, 0x08}; /* CC2=0x08 msg wait ON */
+        uint8_t msg_off[] = {0x04, 0x11, 0x00, 0x10}; /* CC2=0x10 msg wait OFF */
+        uint8_t read_mdt[] = {0x04, 0x52, 0x00, 0x00};
+        uint8_t roll_wtd[] = {
+            0x04, 0x40,                               /* Clear Unit */
+            0x04, 0x23, 0x01, 0x00,                   /* ROLL (2 params) */
+            0x04, 0x11, 0x20, 0x02,                   /* Chained WTD unlock */
+            0x11, 0x01, 0x01, 0xD6, 0xD2              /* SBA (1,1) "OK" */
+        };
+        uint8_t wsf_non_query[] = {
+            0x04, 0xF3, 0x00, 0x04, 0x00, 0x01,       /* Non-query WSF (len=4) */
+            0x04, 0x11, 0x20, 0x02, 0x11, 0x01, 0x01, 0xE7 /* "X" */
+        };
+        int qr;
+
+        ds5250_process(ds, lock_only, sizeof(lock_only));
+        check("CC1=0x20 CC2=0x00 locks kbd", ds->kbd_locked == 1u);
+        check("CC2=0x00 keeps msg_wait off", ds->msg_wait == 0u);
+
+        ds5250_process(ds, unlock_only, sizeof(unlock_only));
+        check("CC2=0x02 unlocks kbd", ds->kbd_locked == 0u);
+        check("CC2=0x02 keeps msg_wait off", ds->msg_wait == 0u);
+
+        ds5250_process(ds, msg_on, sizeof(msg_on));
+        check("CC2=0x08 sets msg_wait", ds->msg_wait == 1u);
+        ds5250_process(ds, msg_off, sizeof(msg_off));
+        check("CC2=0x10 clears msg_wait", ds->msg_wait == 0u);
+
+        ds->kbd_locked = 1u;
+        ds5250_process(ds, read_mdt, sizeof(read_mdt));
+        check("READ_MDT unlocks kbd", ds->kbd_locked == 0u);
+
+        ds5250_process(ds, roll_wtd, sizeof(roll_wtd));
+        check("ROLL chained WTD OK", ds->ebcdic[0] == 0xD6u && ds->ebcdic[1] == 0xD2u);
+
+        qr = ds5250_process(ds, wsf_non_query, sizeof(wsf_non_query));
+        check("non-query WSF no reply and chained", qr == 0 && ds->ebcdic[0] == 0xE7u);
     }
 
     printf("Pano5250 M5 5250/ENPTUI/Sessions test: %s (%d fail)\n", fails ? "FAIL" : "PASS", fails);

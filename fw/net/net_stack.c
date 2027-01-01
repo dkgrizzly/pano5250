@@ -227,6 +227,22 @@ int net_tcp_send(net_stack_t *ns, int sock_id, const uint8_t *data, uint16_t len
     return (int)len;
 }
 
+int net_tcp_keepalive(net_stack_t *ns, int sock_id)
+{
+    net_tcp_sock_t *s;
+    uint32_t saved_nxt;
+    uint8_t z = 0u;
+    int rc;
+    if (sock_id < 0 || sock_id >= NET_MAX_SOCKETS) return -1;
+    s = &ns->sockets[sock_id];
+    if (s->state != TCP_ESTABLISHED) return -1;
+    saved_nxt = s->snd_nxt;
+    s->snd_nxt = saved_nxt - 1u;
+    rc = tx_tcp_seg(ns, s, 0x10u, &z, 1u); /* RFC 1122 1-byte ACK probe */
+    s->snd_nxt = saved_nxt;
+    return rc;
+}
+
 int net_tcp_recv(net_stack_t *ns, int sock_id, uint8_t *out, uint16_t max_len)
 {
     net_tcp_sock_t *s;
@@ -323,6 +339,7 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
     if (len < 14u) return;
     eth_type = rd16be(frame + 12);
 
+#ifndef NET_NO_RAW_L2
     /* IEEE 802.3 length <= 1500 -> Raw IEEE 802.2 LLC2 frame */
     if (eth_type <= 1500u) {
         uint16_t pay_len = (uint16_t)(len - 14u);
@@ -333,6 +350,7 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
         }
         return;
     }
+#endif
 
     if (eth_type == 0x0806u) {
         handle_arp(ns, frame, len);
@@ -391,9 +409,11 @@ void net_rx_frame(net_stack_t *ns, const uint8_t *frame, uint16_t len)
                         s->state = TCP_CLOSED;
                     } else if (s->state == TCP_SYN_SENT && (flags & 0x12u) == 0x12u) {
                         s->rcv_nxt = seq + 1u;
+                        s->rx_seq++;
                         s->state   = TCP_ESTABLISHED;
                         (void)tx_tcp_seg(ns, s, 0x10u, NULL, 0u);
                     } else if (s->state == TCP_ESTABLISHED) {
+                        s->rx_seq++;
                         if (dlen > 0u) {
                             if (seq == s->rcv_nxt && (uint32_t)s->rx_len + dlen <= sizeof(s->rx_buf)) {
                                 memcpy(s->rx_buf + s->rx_len, pay + doff, dlen);

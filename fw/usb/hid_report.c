@@ -637,6 +637,7 @@ uint32_t hid_decode_report(hid_input_state_t *st, const uint8_t *report, uint16_
 }
 
 #ifndef HID_REPORT_HOST_ONLY
+#ifndef ISP_USB_NO_LOG
 static void log_hex2(isp_usb_log_fn_t log_fn, uint8_t v)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -647,6 +648,7 @@ static void log_hex2(isp_usb_log_fn_t log_fn, uint8_t v)
     s[2] = '\0';
     log_fn(s);
 }
+#endif
 
 uint8_t hid_bus_attach_all(hid_bus_mgr_t *mgr, isp_usb_bus_t *bus,
                            uint16_t screen_w, uint16_t screen_h,
@@ -708,6 +710,9 @@ uint8_t hid_bus_attach_all(hid_bus_mgr_t *mgr, isp_usb_bus_t *bus,
                 ctx->slot    = slot;
                 hid_input_state_init(&ctx->state, &caps, screen_w, screen_h);
 
+#ifdef ISP_USB_NO_LOG
+                (void)log_fn;
+#else
                 if (log_fn) {
                     uint8_t ri;
                     log_fn("S");
@@ -734,6 +739,7 @@ uint8_t hid_bus_attach_all(hid_bus_mgr_t *mgr, isp_usb_bus_t *bus,
                     }
                     log_fn("\r\n");
                 }
+#endif
             }
         }
     }

@@ -41,11 +41,16 @@
 #ifndef ISP_CFG_BUF_BYTES
 #define ISP_CFG_BUF_BYTES 512
 #endif
-static isp_usb_log_fn_t g_log = 0;
 #ifdef G1_LPDDR_BOOT
 __attribute__((section(".lpddr_bss")))
 #endif
 static uint8_t g_cfg_buf[ISP_CFG_BUF_BYTES];
+
+#ifdef ISP_USB_NO_LOG
+#define log_str(s)   ((void)0)
+#define log_hex32(v) ((void)0)
+#else
+static isp_usb_log_fn_t g_log = 0;
 static uint8_t g_int_err_log = 0u;
 static uint8_t g_int_ok_log = 0u;
 
@@ -65,6 +70,7 @@ static void log_hex32(uint32_t v)
     buf[8] = '\0';
     log_str(buf);
 }
+#endif
 
 static void mem_zero(void *dst, uint32_t n)
 {
@@ -347,8 +353,10 @@ void isp_usb_int_in_clear_slots(isp_usb_bus_t *bus)
     uint8_t s;
     bus->int_active_mask = 0u;
     bus->int_done_latch  = 0u;
+#ifndef ISP_USB_NO_LOG
     g_int_err_log = 0u;
     g_int_ok_log  = 0u;
+#endif
     ISP_REG(ISP_INT_SKIP) = 0xFFFFFFFFu;
     (void)ISP_REG(ISP_INT_DONE);
     for (s = 0u; s < ISP_USB_MAX_INT_SLOTS; s++) {
@@ -419,7 +427,6 @@ int isp_usb_int_in_poll_slot(isp_usb_bus_t *bus, isp_usb_dev_t *dev,
     bus->int_active_mask &= ~mask;
     ISP_REG(ISP_INT_SKIP) = ~bus->int_active_mask;
     ISP_REG(ptd_off) = 0u;
-    delay_us(50u);
 
     dev->hid_eps[ep_idx].dt_in = (uint8_t)((dw3 >> 25) & 1u);
 
@@ -428,13 +435,14 @@ int isp_usb_int_in_poll_slot(isp_usb_bus_t *bus, isp_usb_dev_t *dev,
     } else if (dw3 & ((1u << 29) | (1u << 28))) {
         out_len = -3;
     } else {
-        uint16_t n = (uint16_t)(dw3 & 0x7FFFu);
+        uint16_t n = (uint16_t)(dw3 & 0x03FFu);
         if (n > max_len) n = max_len;
         if (n > 0u && buf) {
             isp_mem_read(pay_off, buf, n);
         }
         out_len = (int)n;
     }
+#ifndef ISP_USB_NO_LOG
     if (out_len < 0) {
         if (g_int_err_log < 4u) {
             g_int_err_log++;
@@ -461,6 +469,7 @@ int isp_usb_int_in_poll_slot(isp_usb_bus_t *bus, isp_usb_dev_t *dev,
         }
         log_str("\r\n");
     }
+#endif
     (void)isp_usb_int_in_arm_slot(bus, dev, ep_idx, slot);
     return out_len;
 }
@@ -697,19 +706,15 @@ static int enum_usb_dev(isp_usb_bus_t *bus, uint8_t speed,
 
 int isp_usb_poll_hotplug(isp_usb_bus_t *bus)
 {
-    uint32_t saved_mask;
     uint8_t step;
 
     if (!bus) return 0;
-    saved_mask = bus->int_active_mask;
-    ISP_REG(ISP_INT_SKIP) = 0xFFFFFFFFu;
 
     if (!bus->root_connected || bus->dev_count == 0u) {
         if (ISP_REG(ISP_PORTSC1) & 1u) {
             (void)isp_usb_scan_bus(bus);
             return (bus->dev_count > 0u) ? 1 : 0;
         }
-        ISP_REG(ISP_INT_SKIP) = ~saved_mask;
         return 0;
     }
 
@@ -760,7 +765,6 @@ int isp_usb_poll_hotplug(isp_usb_bus_t *bus)
         return 1;
     }
 
-    ISP_REG(ISP_INT_SKIP) = ~saved_mask;
     return 0;
 }
 
@@ -805,7 +809,11 @@ int isp_usb_host_init(isp_usb_bus_t *bus, isp_usb_log_fn_t log_fn)
     uint16_t id16;
     int t;
 
+#ifdef ISP_USB_NO_LOG
+    (void)log_fn;
+#else
     g_log = log_fn;
+#endif
     mem_zero(bus, (uint32_t)sizeof(*bus));
 
     bus->dcm_locked = (uint8_t)((USB_BRIDGE_STAT & USB_BRIDGE_DCM_LOCKED) != 0u);

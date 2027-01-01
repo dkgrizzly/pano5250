@@ -46,6 +46,10 @@
 #define ST_HOST_ARP      3u
 #define ST_TCP_CONN      4u
 #define ST_CONNECTED     5u
+#define ST_LOST          6u
+
+#define KA_IDLE_TICKS    30u /* 15 s @ 0.5 s tick */
+#define KA_ACK_TICKS     10u /*  5 s @ 0.5 s tick */
 
 /* Printer status indicator */
 #define PR_ST_OFF        0u
@@ -76,6 +80,11 @@ typedef struct {
     int      sock;
     uint32_t last_gds;
     uint32_t reconnect_seq;
+    uint32_t ka_rx_seq;
+    uint8_t  retry_used;
+    uint8_t  ever_conn;
+    uint8_t  ka_state;
+    uint8_t  ka_ticks;
     char     dev_name[12];
 } sess_ctl_t;
 
@@ -104,6 +113,7 @@ static uint8_t         g_lpddr_tap      = 4u;
 static uint8_t         g_active_sess    = 0u;
 static int8_t          g_broker_owner   = -1;
 static uint8_t         g_net_up         = 0u;
+static uint8_t         g_link_up        = 0u;
 static uint8_t         g_net_dirty      = 0u;
 static uint8_t         g_dhcp_active    = 0u;
 static uint8_t         g_dhcp_ticks     = 0u;
@@ -293,7 +303,7 @@ __attribute__((used, noinline, section(".rotext"))) void lpddr_boot_init(void)
     }
 }
 
-static void put_str_w(volatile uint32_t *ram, int stride, int row, int col, uint8_t attr, const char *s)
+__attribute__((noinline)) static void put_str_w(volatile uint32_t *ram, int stride, int row, int col, uint8_t attr, const char *s)
 {
     int idx = row * stride + col;
     while (*s != '\0' && col < stride) {
@@ -406,26 +416,30 @@ static int sock_tx_cb(void *ctx, const uint8_t *data, uint16_t len)
     return (net_tcp_send(&g_net, sock, data, len) >= 0) ? 0 : -1;
 }
 
-static void poll_eth_rx(void)
+__attribute__((noinline)) static void poll_eth_rx(void)
 {
-    uint32_t st = ETH_STATUS;
-    uint8_t stick = (uint8_t)((st & 4u) != 0u);
-    if (stick && !g_prev_crc_stick) g_crc_errs++;
-    g_prev_crc_stick = stick;
-    if (st & 2u) {
-        uint16_t rlen = (uint16_t)(ETH_RX_LEN & 0x7FFu);
-        uint16_t i;
-        if (rlen > sizeof(g_rx_frame)) rlen = sizeof(g_rx_frame);
-        for (i = 0u; i < rlen; i++) {
-            g_rx_frame[i] = (uint8_t)(ETH_RX_DATA & 0xFFu);
+    uint8_t burst;
+    for (burst = 0u; burst < 4u; burst++) {
+        uint32_t st = ETH_STATUS;
+        uint8_t stick = (uint8_t)((st & 4u) != 0u);
+        if (stick && !g_prev_crc_stick) g_crc_errs++;
+        g_prev_crc_stick = stick;
+        if ((st & 2u) == 0u) break;
+        {
+            uint16_t rlen = (uint16_t)(ETH_RX_LEN & 0x7FFu);
+            uint16_t i;
+            if (rlen > sizeof(g_rx_frame)) rlen = sizeof(g_rx_frame);
+            for (i = 0u; i < rlen; i++) {
+                g_rx_frame[i] = (uint8_t)(ETH_RX_DATA & 0xFFu);
+            }
+            ETH_RX_LEN = 0u;
+            g_frames_rx++;
+            net_rx_frame(&g_net, g_rx_frame, rlen);
         }
-        ETH_RX_LEN = 0u;
-        g_frames_rx++;
-        net_rx_frame(&g_net, g_rx_frame, rlen);
     }
 }
 
-static void sync_mouse_hw(void)
+__attribute__((noinline)) static void sync_mouse_hw(void)
 {
 #ifndef HID_NO_MOUSE
     if (g_mouse.visible && !g_in_post && !g_in_setup) {
@@ -502,7 +516,7 @@ __attribute__((noinline)) static void render_oia(void)
     uint8_t connected = (uint8_t)(sc->sock >= 0 && g_net.sockets[sc->sock].state == TCP_ESTABLISHED);
 
     for (c = 0; c < cols; c++) ram[oia_row * cols + c] = CELL(A_WHITE, ' ');
-    ram[oia_row * cols + 1] = CELL(A_WHITE, connected ? 0xA0u : '?');
+    ram[oia_row * cols + 1] = CELL(A_WHITE, connected ? 0xA0u : (sc->stage == ST_LOST ? ' ' : '?'));
 
     if (g_ui.debug_oia) {
         put_str_w(ram, cols, oia_row, 3, A_YELLOW | A_RI, "S");
@@ -540,7 +554,9 @@ __attribute__((noinline)) static void render_oia(void)
         uint8_t s_conn = (uint8_t)(g_sess[i].sock >= 0 && g_net.sockets[g_sess[i].sock].state == TCP_ESTABLISHED);
         uint8_t s_en   = (uint8_t)(g_cfg.profiles[i].enabled != 0u);
         uint8_t attr;
-        if (i == (int)idx) {
+        if (g_sess[i].stage == ST_LOST) {
+            attr = (uint8_t)(A_RED | ((i == (int)idx) ? A_RI : 0u));
+        } else if (i == (int)idx) {
             attr = (uint8_t)((s_conn ? A_GREEN : (g_sess[i].stage != ST_IDLE ? A_YELLOW : A_WHITE)) | A_RI);
         } else if (!s_en) {
             attr = A_BLUE;
@@ -567,6 +583,9 @@ __attribute__((noinline)) static void render_oia(void)
 
     if (!g_cfg.profiles[idx].enabled) {
         put_str_w(ram, cols, oia_row, 18, A_YELLOW, "DISABLED - ALT+S SETUP");
+    } else if (sc->stage == ST_LOST) {
+        ram[oia_row * cols + 18] = CELL(A_WHITE, 'X');
+        ram[oia_row * cols + 20] = CELL(A_WHITE, 0xA7u);
     } else if (!connected) {
         ram[oia_row * cols + 18] = CELL(A_WHITE, 0xA1u);
         put_str_w(ram, cols, oia_row, 20, A_WHITE,
@@ -736,19 +755,61 @@ COLD_TEXT static void enter_setup_mode(void)
     uart_puts("[SETUP ON]\r\n");
 }
 
-static void close_session(sess_ctl_t *sc, int owner_id)
+__attribute__((noinline)) static void drop_sock_and_timers(sess_ctl_t *sc, int idx)
 {
     if (sc->sock >= 0) {
         (void)net_tcp_close(&g_net, sc->sock);
+        g_net.sockets[sc->sock].state = TCP_CLOSED;
         sc->sock = -1;
     }
-    if (g_broker_owner == (int8_t)owner_id) {
+    if (g_broker_owner == (int8_t)idx) {
         g_broker_owner = -1;
     }
-    sc->stage = ST_IDLE;
     sc->stage_ticks = 0u;
     sc->syn_age = 0u;
+    sc->ka_state = 0u;
+    sc->ka_ticks = 0u;
+}
+
+__attribute__((noinline)) static void close_session(sess_ctl_t *sc, int owner_id)
+{
+    drop_sock_and_timers(sc, owner_id);
+    sc->stage = ST_IDLE;
     sc->last_gds = 0u;
+    sc->retry_used = 0u;
+    sc->ever_conn = 0u;
+}
+
+COLD_TEXT static void retry_session(sess_ctl_t *sc)
+{
+    if (sc->stage == ST_LOST) {
+        sc->retry_used = 0u;
+        sc->stage = ST_IDLE;
+        sc->stage_ticks = 0u;
+        sc->syn_age = 0u;
+        sc->ka_state = 0u;
+        sc->ka_ticks = 0u;
+    }
+}
+
+__attribute__((noinline)) static void on_session_drop(sess_ctl_t *sc, int idx, uint8_t allow_retry)
+{
+    drop_sock_and_timers(sc, idx);
+    uart_puts("[S");
+    uart_putc(idx == (int)PR_SESS_IDX ? 'P' : (char)('1' + idx));
+    if (allow_retry && !sc->retry_used && g_link_up) {
+        sc->retry_used = 1u;
+        sc->stage = ST_IDLE;
+        uart_puts(" RETRY]\r\n");
+    } else {
+        sc->stage = ST_LOST;
+        if (idx < (int)NUM_DISP_SESS) {
+            g_ds[idx].kbd_locked = 1u;
+        } else {
+            g_pr_status = PR_ST_ERR;
+        }
+        uart_puts(" LOST]\r\n");
+    }
 }
 
 static int str_eq(const char *a, const char *b)
@@ -803,11 +864,16 @@ COLD_TEXT static void apply_profile_changes(void)
 
 COLD_TEXT static void exit_setup_mode(void)
 {
+    int i;
     g_in_post  = 0u;
     g_in_setup = 0u;
     g_ui.edit_active = 0u;
     g_ui.exit_req = 0u;
     apply_profile_changes();
+    for (i = 0; i < (int)NUM_DISP_SESS; i++) {
+        if (g_cfg.profiles[i].enabled) retry_session(&g_sess[i]);
+    }
+    if (g_cfg.profiles[PR_SESS_IDX].enabled) retry_session(&g_pr_sess);
     repaint_active();
     uart_puts("[SETUP OFF]\r\n");
 }
@@ -849,6 +915,7 @@ static void switch_session(uint8_t idx)
     g_sess[idx].activity = 0u;
     if (g_cfg.profiles[idx].enabled) {
         g_sess[idx].wanted = 1u;
+        retry_session(&g_sess[idx]);
     }
     uart_puts("[SESS ");
     uart_putc((char)('1' + idx));
@@ -946,6 +1013,13 @@ static void dispatch_key_event(pano5250_key_event_t ev)
     }
     if (ev.kind == KEY_ACT_SESS_NEXT) {
         cycle_next_session();
+        return;
+    }
+    if (sc->stage == ST_LOST) {
+        if (ev.kind == KEY_ACT_RESET) {
+            retry_session(sc);
+            render_oia();
+        }
         return;
     }
 
@@ -1228,6 +1302,10 @@ COLD_TEXT static void reset_network_state(void)
         g_sess[i].stage_ticks = 0u;
         g_sess[i].syn_age = 0u;
         g_sess[i].last_gds = 0u;
+        g_sess[i].retry_used = 0u;
+        g_sess[i].ever_conn = 0u;
+        g_sess[i].ka_state = 0u;
+        g_sess[i].ka_ticks = 0u;
         g_sess[i].broker_slot = (uint8_t)i;
         g_sess[i].local_port = (uint16_t)(LOCAL_PORT_BASE + i);
         g_sess[i].wanted = (uint8_t)((i == 0) ? (g_cfg.profiles[0].enabled != 0u) : 0u);
@@ -1236,6 +1314,10 @@ COLD_TEXT static void reset_network_state(void)
     g_pr_sess.stage = ST_IDLE;
     g_pr_sess.stage_ticks = 0u;
     g_pr_sess.syn_age = 0u;
+    g_pr_sess.retry_used = 0u;
+    g_pr_sess.ever_conn = 0u;
+    g_pr_sess.ka_state = 0u;
+    g_pr_sess.ka_ticks = 0u;
     g_pr_sess.broker_slot = PR_SESS_IDX;
     g_pr_sess.local_port = (uint16_t)(LOCAL_PORT_BASE + PR_SESS_IDX);
     g_pr_sess.wanted = (uint8_t)(g_cfg.profiles[PR_SESS_IDX].enabled != 0u);
@@ -1272,6 +1354,9 @@ __attribute__((noinline)) static void step_one_session(sess_ctl_t *sc, int idx)
 
     if (!prof->enabled || !sc->wanted) {
         if (sc->stage != ST_IDLE) close_session(sc, idx);
+        return;
+    }
+    if (sc->stage == ST_LOST) {
         return;
     }
 
@@ -1357,12 +1442,15 @@ __attribute__((noinline)) static void step_one_session(sess_ctl_t *sc, int idx)
             sc->stage = ST_TCP_CONN;
         } else {
             (void)net_tx_arp_request(&g_net, sc->arp_target);
+            if (++sc->stage_ticks >= 10u) {
+                on_session_drop(sc, idx, 1u);
+            }
         }
         return;
     }
 
-    if (sc->stage == ST_TCP_CONN || sc->stage == ST_CONNECTED) {
-        if (sc->sock < 0 || g_net.sockets[sc->sock].state == TCP_CLOSED) {
+    if (sc->stage == ST_TCP_CONN) {
+        if (sc->sock < 0) {
             const char *dev = sc->dev_name[0] ? sc->dev_name : (prof->devname[0] ? prof->devname : "PANO");
             sc->syn_age = 0u;
             sc->last_gds = 0u;
@@ -1376,8 +1464,10 @@ __attribute__((noinline)) static void step_one_session(sess_ctl_t *sc, int idx)
                             sock_tx_cb, &sc->sock);
             } else {
                 uint8_t want_132 = (uint8_t)(sc->target_port != 2323u && PTCF_PROF_132_GET(&g_cfg, (uint8_t)idx));
-                ds5250_init(&g_ds[idx], want_132 ? DS_MODEL_3477_FC : DS_MODEL_3179_2,
-                            (pano5250_cp_t)(g_cfg.codepage % 7u));
+                if (!sc->ever_conn) {
+                    ds5250_init(&g_ds[idx], want_132 ? DS_MODEL_3477_FC : DS_MODEL_3179_2,
+                                (pano5250_cp_t)(g_cfg.codepage % 7u));
+                }
                 tn5250_init(&g_tn[idx], &g_ds[idx], NULL, dev,
                             want_132 ? "IBM-3477-FC" : "IBM-3179-2",
                             pano5250_cp_ccsid((pano5250_cp_t)(g_cfg.codepage % 7u)),
@@ -1386,15 +1476,47 @@ __attribute__((noinline)) static void step_one_session(sess_ctl_t *sc, int idx)
             sc->sock = net_tcp_connect(&g_net, sc->target_ip, sc->peer_mac,
                                        (uint16_t)(sc->local_port + ((sc->reconnect_seq & 0x0Fu) << 4)),
                                        sc->target_port);
-            sc->stage = ST_TCP_CONN;
+        } else if (g_net.sockets[sc->sock].state == TCP_CLOSED) {
+            sc->sock = -1;
+            on_session_drop(sc, idx, 1u);
         } else if (g_net.sockets[sc->sock].state == TCP_SYN_SENT) {
-            if (++sc->syn_age >= 6u) {
+            if (++sc->syn_age >= 10u) {
                 g_net.sockets[sc->sock].state = TCP_CLOSED;
-                sc->syn_age = 0u;
+                sc->sock = -1;
+                on_session_drop(sc, idx, 1u);
             }
         } else if (g_net.sockets[sc->sock].state == TCP_ESTABLISHED) {
-            sc->syn_age = 0u;
             sc->stage = ST_CONNECTED;
+            sc->retry_used = 0u;
+            sc->ever_conn = 1u;
+            sc->syn_age = 0u;
+            sc->ka_state = 0u;
+            sc->ka_ticks = 0u;
+            sc->ka_rx_seq = g_net.sockets[sc->sock].rx_seq;
+            if (is_printer) g_pr_status = PR_ST_READY;
+        }
+        return;
+    }
+
+    if (sc->stage == ST_CONNECTED) {
+        uint32_t cur_seq;
+        if (sc->sock < 0 || g_net.sockets[sc->sock].state != TCP_ESTABLISHED) {
+            on_session_drop(sc, idx, 1u);
+            return;
+        }
+        cur_seq = g_net.sockets[sc->sock].rx_seq;
+        if (cur_seq != sc->ka_rx_seq) {
+            sc->ka_rx_seq = cur_seq;
+            sc->ka_state = 0u;
+            sc->ka_ticks = 0u;
+        } else if (sc->ka_state == 0u) {
+            if (++sc->ka_ticks >= KA_IDLE_TICKS) {
+                (void)net_tcp_keepalive(&g_net, sc->sock);
+                sc->ka_state = 1u;
+                sc->ka_ticks = 0u;
+            }
+        } else if (++sc->ka_ticks >= KA_ACK_TICKS) {
+            on_session_drop(sc, idx, 1u);
         }
     }
 }
@@ -1465,7 +1587,6 @@ int main(void)
     uint8_t phy_addr = 0u;
     uint16_t phy_id1 = 0xFFFFu;
     int phy_found = 0;
-    uint8_t link_up = 0u;
     uint32_t post_t0, last_cyc = 0u, last_usb_cyc = 0u;
     int i;
 
@@ -1542,7 +1663,7 @@ int main(void)
 
         service_net_and_tn5250(ms);
         poll_uart_kbd();
-        if (g_usb_slots > 0u && (now - last_usb_cyc) >= 200000u) {
+        if (g_usb_slots > 0u && (now - last_usb_cyc) >= 50000u) {
             last_usb_cyc = now;
             hid_bus_poll(&g_hid, &g_usb, on_usb_hid_event, NULL);
         }
@@ -1559,28 +1680,50 @@ int main(void)
             }
             g_prev_btn = btn;
 
-            if (g_usb_ok && isp_usb_poll_hotplug(&g_usb) > 0) {
+            if (g_usb_ok && (g_beat & 3u) == 0u && isp_usb_poll_hotplug(&g_usb) > 0) {
                 g_usb_slots = hid_bus_attach_all(&g_hid, &g_usb, 1280u, 960u, g_rx_frame, 1024u, uart_puts);
             }
 
             if (!phy_found) {
                 phy_found = scan_phy(&phy_addr, &phy_id1);
-            } else if (!link_up) {
+            } else if (!g_link_up) {
                 uint16_t bmsr = mdio_read(phy_addr, 1u);
                 bmsr = mdio_read(phy_addr, 1u);
                 if (bmsr & 0x0004u) {
                     uint16_t anar = mdio_read(phy_addr, 4u);
                     uint16_t lpar = mdio_read(phy_addr, 5u);
                     uint16_t common = (uint16_t)(anar & lpar);
+                    int si;
                     ETH_CTRL = ETH_CTRL_TX_EN | ETH_CTRL_RX_EN | ETH_CTRL_MII_MODE;
                     g_spd_str = (common & 0x0180u) ? " 100M" : "  10M";
-                    link_up = 1u;
+                    g_link_up = 1u;
+                    for (si = 0; si < (int)NUM_DISP_SESS; si++) {
+                        if (g_cfg.profiles[si].enabled) retry_session(&g_sess[si]);
+                    }
+                    if (g_cfg.profiles[PR_SESS_IDX].enabled) retry_session(&g_pr_sess);
                     uart_puts("LINK UP");
                     uart_puts(g_spd_str);
                     uart_puts("\r\n");
                 }
             } else {
-                step_connection_fsm();
+                uint16_t bmsr = mdio_read(phy_addr, 1u);
+                bmsr = mdio_read(phy_addr, 1u);
+                if ((bmsr & 0x0004u) == 0u) {
+                    int si;
+                    g_link_up = 0u;
+                    g_spd_str = "NO-LK";
+                    uart_puts("LINK DOWN\r\n");
+                    for (si = 0; si < (int)NUM_DISP_SESS; si++) {
+                        if (g_sess[si].stage != ST_IDLE && g_sess[si].stage != ST_LOST) {
+                            on_session_drop(&g_sess[si], si, 0u);
+                        }
+                    }
+                    if (g_pr_sess.stage != ST_IDLE && g_pr_sess.stage != ST_LOST) {
+                        on_session_drop(&g_pr_sess, (int)PR_SESS_IDX, 0u);
+                    }
+                } else {
+                    step_connection_fsm();
+                }
             }
 
             if (!g_in_setup && !g_in_post) render_oia();

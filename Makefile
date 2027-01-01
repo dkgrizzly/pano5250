@@ -154,14 +154,14 @@ fw-g2-h2: dirs
 	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/fw_g2_h2.bin -o $(FW_G2_H2_HEX) --words 32768
 
 fw-g1-live: dirs
-	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -flto -msave-restore -msmall-data-limit=0 \
+	$(RV_GCC) -march=rv32im -mabi=ilp32 -Os -fno-inline-small-functions -flto -msave-restore -msmall-data-limit=0 \
 		-Wall -Wextra -Werror -std=c11 -ffreestanding -nostdlib \
 		-ffunction-sections -fdata-sections -Wl,--gc-sections \
 		-Wl,-u,memcpy -Wl,-u,memset -Wl,-u,memmove -Wl,-u,memcmp \
-		-DNET_MAX_SOCKETS=8 -DNET_TCP_RX_BUF=4096 -DDS5250_MAX_ROWS=27 -DDS5250_MAX_COLS=132 \
+		-DNET_MAX_SOCKETS=8 -DNET_TCP_RX_BUF=4096 -DNET_NO_RAW_L2 -DDS5250_MAX_ROWS=27 -DDS5250_MAX_COLS=132 \
 		-DTN5250_RX_RECORD_SIZE=4096 -DTN5250_TX_BUF_SIZE=2048 \
 		-DDS5250_MAX_FIELDS=64 -DDS5250_MAX_BTNS=16 \
-		-DSETUP_UI_MMIO_ONLY -DISP_CFG_BUF_BYTES=256 -DG1_LPDDR_BOOT -Wl,-u,lpddr_boot_init \
+		-DSETUP_UI_MMIO_ONLY -DISP_CFG_BUF_BYTES=256 -DISP_USB_NO_LOG -DG1_LPDDR_BOOT -Wl,-u,lpddr_boot_init \
 		-DHID_MAX_REPORTS=4 -DHID_MAX_SLOTS=4 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT \
 		-Ifw/include -Ifw/usb -T fw/boot/link_g1_lpddr.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
 	riscv64-unknown-elf-size $(BUILD_DIR)/fw_g1_live.elf

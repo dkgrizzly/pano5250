@@ -48,6 +48,7 @@ typedef struct {
     uint8_t         remote_mac[6];
     uint32_t        snd_nxt;
     uint32_t        rcv_nxt;
+    uint32_t        rx_seq;
     uint8_t         rx_buf[NET_TCP_RX_BUF];
     uint16_t        rx_len;
 } net_tcp_sock_t;
@@ -91,6 +92,7 @@ int net_tx_udp(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6
 int net_tcp_connect(net_stack_t *ns, const uint8_t dst_ip[4], const uint8_t dst_mac[6],
                     uint16_t local_port, uint16_t remote_port);
 int net_tcp_send(net_stack_t *ns, int sock_id, const uint8_t *data, uint16_t len);
+int net_tcp_keepalive(net_stack_t *ns, int sock_id);
 int net_tcp_recv(net_stack_t *ns, int sock_id, uint8_t *out, uint16_t max_len);
 int net_tcp_close(net_stack_t *ns, int sock_id);
 

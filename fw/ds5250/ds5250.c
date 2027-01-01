@@ -56,42 +56,44 @@
 #define G_INS   0xA2u
 #define G_MSG   0xA4u
 
-static uint8_t decode_5250_attr(uint8_t sa)
+__attribute__((noinline)) static uint8_t decode_5250_attr(uint8_t sa)
 {
-    uint8_t a = R_COLOR_GREEN;
-    if (sa == 0x20u) return R_COLOR_GREEN;
-    if (sa == 0x21u) return R_COLOR_GREEN | R_RI;
-    if (sa == 0x22u) return R_COLOR_WHITE;
-    if (sa == 0x23u) return R_COLOR_WHITE | R_RI;
-    if (sa == 0x24u) return R_COLOR_GREEN | R_UL;
-    if (sa == 0x25u) return R_COLOR_GREEN | R_UL | R_RI;
-    if (sa == 0x26u) return R_COLOR_WHITE | R_UL;
-    if (sa == 0x27u) return R_ND;
-    if (sa == 0x28u) return R_COLOR_RED;
-    if (sa == 0x29u) return R_COLOR_RED | R_RI;
-    if (sa == 0x2Au) return R_COLOR_RED | R_BL;
-    if (sa == 0x2Bu) return R_COLOR_RED | R_RI | R_BL;
-    if (sa == 0x2Cu) return R_COLOR_RED | R_UL;
-    if (sa == 0x2Du) return R_COLOR_RED | R_UL | R_RI;
-    if (sa == 0x2Eu) return R_COLOR_RED | R_UL | R_BL;
-    if (sa == 0x2Fu) return R_ND;
-    if (sa == 0x30u) return R_COLOR_TURQ | R_CS;
-    if (sa == 0x31u) return R_COLOR_TURQ | R_CS | R_RI;
-    if (sa == 0x32u) return R_COLOR_YELLOW | R_CS;
-    if (sa == 0x33u) return R_COLOR_YELLOW | R_CS | R_RI;
-    if (sa == 0x34u) return R_COLOR_TURQ | R_UL | R_CS;
-    if (sa == 0x35u) return R_COLOR_TURQ | R_UL | R_RI | R_CS;
-    if (sa == 0x36u) return R_COLOR_YELLOW | R_UL | R_CS;
-    if (sa == 0x37u) return R_ND;
-    if (sa == 0x38u) return R_COLOR_PINK;
-    if (sa == 0x39u) return R_COLOR_PINK | R_RI;
-    if (sa == 0x3Au) return R_COLOR_BLUE;
-    if (sa == 0x3Bu) return R_COLOR_BLUE | R_RI;
-    if (sa == 0x3Cu) return R_COLOR_PINK | R_UL;
-    if (sa == 0x3Du) return R_COLOR_PINK | R_UL | R_RI;
-    if (sa == 0x3Eu) return R_COLOR_BLUE | R_UL;
-    if (sa == 0x3Fu) return R_ND;
-    return a;
+    static const uint8_t attr_lut[32] = {
+        R_COLOR_GREEN,                      /* 0x20 */
+        R_COLOR_GREEN | R_RI,               /* 0x21 */
+        R_COLOR_WHITE,                      /* 0x22 */
+        R_COLOR_WHITE | R_RI,               /* 0x23 */
+        R_COLOR_GREEN | R_UL,               /* 0x24 */
+        R_COLOR_GREEN | R_UL | R_RI,        /* 0x25 */
+        R_COLOR_WHITE | R_UL,               /* 0x26 */
+        R_ND,                               /* 0x27 */
+        R_COLOR_RED,                        /* 0x28 */
+        R_COLOR_RED | R_RI,                 /* 0x29 */
+        R_COLOR_RED | R_BL,                 /* 0x2A */
+        R_COLOR_RED | R_RI | R_BL,          /* 0x2B */
+        R_COLOR_RED | R_UL,                 /* 0x2C */
+        R_COLOR_RED | R_UL | R_RI,          /* 0x2D */
+        R_COLOR_RED | R_UL | R_BL,          /* 0x2E */
+        R_ND,                               /* 0x2F */
+        R_COLOR_TURQ | R_CS,                /* 0x30 */
+        R_COLOR_TURQ | R_CS | R_RI,         /* 0x31 */
+        R_COLOR_YELLOW | R_CS,              /* 0x32 */
+        R_COLOR_YELLOW | R_CS | R_RI,       /* 0x33 */
+        R_COLOR_TURQ | R_UL | R_CS,         /* 0x34 */
+        R_COLOR_TURQ | R_UL | R_RI | R_CS,  /* 0x35 */
+        R_COLOR_YELLOW | R_UL | R_CS,       /* 0x36 */
+        R_ND,                               /* 0x37 */
+        R_COLOR_PINK,                       /* 0x38 */
+        R_COLOR_PINK | R_RI,                /* 0x39 */
+        R_COLOR_BLUE,                       /* 0x3A */
+        R_COLOR_BLUE | R_RI,                /* 0x3B */
+        R_COLOR_PINK | R_UL,                /* 0x3C */
+        R_COLOR_PINK | R_UL | R_RI,         /* 0x3D */
+        R_COLOR_BLUE | R_UL,                /* 0x3E */
+        R_ND                                /* 0x3F */
+    };
+    if (sa >= 0x20u && sa <= 0x3Fu) return attr_lut[sa - 0x20u];
+    return R_COLOR_GREEN;
 }
 
 static void build_query_reply(ds5250_t *ds)
@@ -179,10 +181,22 @@ static uint16_t parse_wtd(ds5250_t *ds, const uint8_t *buf, uint16_t len, uint16
     if (pos + 2u <= len) {
         uint8_t cc1 = buf[pos++];
         uint8_t cc2 = buf[pos++];
-        if (cc1 & 0x20u) ds->kbd_locked = 0u;
+        uint8_t kbd_op = (uint8_t)(cc1 & 0xE0u);
+        if (kbd_op != 0u) {
+            ds->kbd_locked = 1u;
+            if (kbd_op == 0x40u || kbd_op == 0x60u) {
+                uint16_t fi;
+                for (fi = 0u; fi < ds->field_count; fi++) {
+                    if (kbd_op == 0x60u || !ds->fields[fi].bypass) {
+                        ds->fields[fi].mdt = 0u;
+                    }
+                }
+            }
+        }
+        if (cc2 & 0x08u) ds->msg_wait = 1u;
+        if (cc2 & 0x10u) ds->msg_wait = 0u;
         if (cc2 & 0x04u) ds->bell_pending = 1u;
-        if (cc2 & 0x02u) ds->msg_wait = 1u;
-        if (cc2 & 0x01u) ds->msg_wait = 0u;
+        if (cc2 & 0x02u) ds->kbd_locked = 0u;
     }
 
     while (pos < len) {
@@ -434,9 +448,13 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
                 ds->kbd_locked = 1u;
                 ds->bell_pending = 1u;
                 memset(ds->err_line, 0x40u, sizeof(ds->err_line));
-                while (pos < len && i < 80u) ds->err_line[i++] = buf[pos++];
+                while (pos < len && buf[pos] != 0x04u && i < 80u) ds->err_line[i++] = buf[pos++];
                 break;
             }
+            case CMD_ROLL:
+                if (pos + 2u <= len) pos = (uint16_t)(pos + 2u);
+                else pos = len;
+                break;
             case CMD_SAVE_SCR:
 #ifndef DS5250_NO_SAVE_BUF
                 memcpy(ds->saved_ebcdic, ds->ebcdic, sizeof(ds->ebcdic));
@@ -452,17 +470,22 @@ int ds5250_process(ds5250_t *ds, const uint8_t *buf, uint16_t len)
                 }
 #endif
                 break;
-            case CMD_WSF:
-                build_query_reply(ds);
-                pos = len;
-                ret = 1; /* query reply ready */
+            case CMD_WSF: {
+                uint16_t sf_len = (pos + 2u <= len)
+                    ? (uint16_t)(((uint16_t)buf[pos] << 8) | buf[pos + 1u]) : 0u;
+                if (pos + 2u == len || (pos + 4u <= len && buf[pos + 2u] == 0xD9u && buf[pos + 3u] == 0x70u)) {
+                    build_query_reply(ds);
+                    ret = 1;
+                }
+                pos = (sf_len >= 2u && (uint32_t)pos + sf_len <= len) ? (uint16_t)(pos + sf_len) : len;
                 break;
+            }
             case CMD_READ_INPUT:
             case CMD_READ_MDT:
             case CMD_READ_SCREEN:
             case CMD_READ_IMMED:
                 ds->kbd_locked = 0u;
-                pos = len;
+                if (pos + 2u <= len && buf[pos] != 0x04u) pos = (uint16_t)(pos + 2u);
                 break;
             default:
                 pos = len;
@@ -587,6 +610,7 @@ int ds5250_handle_key(ds5250_t *ds, pano5250_key_event_t ev,
         case KEY_ACT_HOME:  ds->cur_row = ds->ic_row; ds->cur_col = ds->ic_col; return 0;
         case KEY_ACT_AID:
             if (reply_out && reply_max >= 3u) {
+                ds->kbd_locked = 1u;
                 return (int)ds5250_build_mdt_reply(ds, ev.value, reply_out, reply_max);
             }
             return 0;
@@ -607,6 +631,7 @@ int ds5250_handle_mouse_click(ds5250_t *ds, uint8_t row, uint8_t col,
         const ds5250_btn_t *bt = &ds->buttons[i];
         if (bt->active && row == bt->row && col >= bt->col_start && col <= bt->col_end) {
             if (reply_out && reply_max >= 3u) {
+                ds->kbd_locked = 1u;
                 return (int)ds5250_build_mdt_reply(ds, bt->aid, reply_out, reply_max);
             }
             return 1;

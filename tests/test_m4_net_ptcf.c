@@ -176,6 +176,33 @@ int main(void)
                 fprintf(stderr, "FAIL: TCP odd-len send checksum\n");
                 fails++;
             }
+            /* Check 1-byte RFC 1122 TCP keepalive probe and rx_seq tracking */
+            {
+                uint32_t saved_nxt = ns.sockets[s].snd_nxt;
+                uint32_t saved_rx  = ns.sockets[s].rx_seq;
+                uint32_t sent_seq;
+                uint8_t  ack_pkt[54];
+                if (net_tcp_keepalive(&ns, s) != 0 || last_tx_len != 55u ||
+                    last_tx[47] != 0x10u || verify_tcp_cksum(last_tx, 21u) != 0u ||
+                    ns.sockets[s].snd_nxt != saved_nxt) {
+                    fprintf(stderr, "FAIL: TCP keepalive probe framing\n");
+                    fails++;
+                }
+                sent_seq = ((uint32_t)last_tx[38] << 24) | ((uint32_t)last_tx[39] << 16) |
+                           ((uint32_t)last_tx[40] << 8)  | (uint32_t)last_tx[41];
+                if (sent_seq != (saved_nxt - 1u)) {
+                    fprintf(stderr, "FAIL: TCP keepalive seq (got 0x%x exp 0x%x)\n",
+                            sent_seq, saved_nxt - 1u);
+                    fails++;
+                }
+                memcpy(ack_pkt, synack, 54);
+                ack_pkt[47] = 0x10u; /* 0-byte ACK */
+                net_rx_frame(&ns, ack_pkt, sizeof(ack_pkt));
+                if (ns.sockets[s].rx_seq != (saved_rx + 1u)) {
+                    fprintf(stderr, "FAIL: TCP rx_seq did not advance on ACK\n");
+                    fails++;
+                }
+            }
         }
         net_tcp_close(&ns, s);
         if (ns.sockets[s].state != TCP_FIN_WAIT) {

@@ -67,16 +67,10 @@ uint8_t pano5250_ebcdic_to_glyph(pano5250_cp_t cp, uint8_t e)
         case CP_1140:
             if (e == 0x9Fu) return GLYPH_EURO;
             break;
-        case CP_500:
-            if (e == 0x4Au) return '[';
-            if (e == 0x4Fu) return '!';
-            if (e == 0x5Au) return ']';
-            if (e == 0xBAu) return GLYPH_NOT;
-            if (e == 0xBBu) return '|';
-            if (e == 0xB0u) return GLYPH_CENT;
-            break;
         case CP_1148:
             if (e == 0x9Fu) return GLYPH_EURO;
+            /* fallthrough */
+        case CP_500:
             if (e == 0x4Au) return '[';
             if (e == 0x4Fu) return '!';
             if (e == 0x5Au) return ']';
