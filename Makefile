@@ -158,10 +158,10 @@ fw-g1-live: dirs
 		-ffunction-sections -fdata-sections -Wl,--gc-sections \
 		-Wl,-u,memcpy -Wl,-u,memset -Wl,-u,memmove -Wl,-u,memcmp \
 		-DNET_MAX_SOCKETS=1 -DNET_TCP_RX_BUF=1536 -DDS5250_MAX_ROWS=24 -DDS5250_MAX_COLS=80 \
-		-DTN5250_NO_PRINTER -DTN5250_RX_RECORD_SIZE=2048 -DTN5250_TX_BUF_SIZE=512 \
+		-DTN5250_NO_PRINTER -DTN5250_RX_RECORD_SIZE=1792 -DTN5250_TX_BUF_SIZE=512 \
 		-DDS5250_NO_SAVE_BUF -DDS5250_MAX_FIELDS=16 -DDS5250_MAX_BTNS=4 \
 		-DSETUP_UI_MMIO_ONLY -DISP_CFG_BUF_BYTES=256 \
-		-DHID_MAX_REPORTS=2 -DHID_MAX_SLOTS=2 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT \
+		-DHID_MAX_REPORTS=4 -DHID_MAX_SLOTS=4 -DHID_MAX_BUTTONS=4 -DHID_NO_LED_OUT \
 		-Ifw/include -Ifw/usb -T fw/boot/link_g1_60k.ld $(G1_LIVE_FW_SRCS) -lgcc -o $(BUILD_DIR)/fw_g1_live.elf
 	riscv64-unknown-elf-size $(BUILD_DIR)/fw_g1_live.elf
 	$(RV_OBJCPY) -O binary -j .text -j .data $(BUILD_DIR)/fw_g1_live.elf $(BUILD_DIR)/fw_g1_live.bin

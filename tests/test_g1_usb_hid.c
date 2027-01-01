@@ -169,12 +169,63 @@ static void test_full_rpt_abs_pointer(void)
     check(m.left_click == 1u && (m.col == 39u || m.col == 40u) && m.row == 12u, "abs maps to center cell");
 }
 
+static void test_8bitdo_multi_report_nkro(void)
+{
+    /* Multi-report interface: ID 1 Consumer, ID 2 System, ID 3 6KRO kbd, ID 4 17-byte NKRO kbd */
+    static const uint8_t desc[] = {
+        /* ID 1: Consumer Control (kinds == 0, recyclable) */
+        0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x01,
+        0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03,
+        0x75, 0x10, 0x95, 0x01, 0x81, 0x00, 0xC0,
+        /* ID 2: System Control (kinds == 0, recyclable) */
+        0x05, 0x01, 0x09, 0x80, 0xA1, 0x01, 0x85, 0x02,
+        0x15, 0x00, 0x25, 0x01, 0x19, 0x81, 0x29, 0x83,
+        0x75, 0x01, 0x95, 0x03, 0x81, 0x02, 0x95, 0x05, 0x81, 0x03, 0xC0,
+        /* ID 3: 6KRO Keyboard */
+        0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x03,
+        0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
+        0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+        0x95, 0x01, 0x75, 0x08, 0x81, 0x01,
+        0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
+        0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0,
+        /* ID 4: 17-byte NKRO Keyboard (ID + mods + 120-bit bitmap) */
+        0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x04,
+        0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
+        0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+        0x19, 0x00, 0x29, 0x77, 0x75, 0x01, 0x95, 0x78, 0x81, 0x02,
+        0xC0
+    };
+    hid_device_caps_t caps;
+    hid_input_state_t st;
+    hid_decoded_evt_t ev[8];
+    uint8_t rep3[9] = {0x03u, 0x00u, 0x00u, 0x04u, 0u, 0u, 0u, 0u, 0u}; /* 'a' */
+    uint8_t rep4[17] = {0};
+    uint32_t n;
+
+    check(hid_parse_report_descriptor(desc, (uint16_t)sizeof(desc), &caps) == 0, "8bitdo parse ok");
+    check((caps.cap_flags & HID_CAP_KEYBOARD) != 0u, "8bitdo kbd cap");
+
+    hid_input_state_init(&st, &caps, 1280u, 960u);
+    n = hid_decode_report(&st, rep3, (uint16_t)sizeof(rep3), ev, 8u);
+    check(n == 1u && ev[0].down && ev[0].usage == 0x04u, "8bitdo 6kro 'a' down");
+    rep3[3] = 0u;
+    (void)hid_decode_report(&st, rep3, (uint16_t)sizeof(rep3), ev, 8u);
+
+    /* ID 4 NKRO: bit 4 = usage 0x04 ('a'), bit 22 = usage 0x16 ('s') */
+    rep4[0] = 0x04u;
+    rep4[2] = 0x10u; /* byte 2 bit 4 -> usage 0x04 */
+    rep4[4] = 0x40u; /* byte 4 bit 6 -> usage 16+6=22 (0x16) */
+    n = hid_decode_report(&st, rep4, (uint16_t)sizeof(rep4), ev, 8u);
+    check(n == 2u && ev[0].down && ev[0].usage == 0x04u && ev[1].usage == 0x16u, "8bitdo nkro two keys");
+}
+
 int main(void)
 {
     test_boot_keyboard();
     test_boot_mouse();
     test_full_rpt_nkro_with_id();
     test_full_rpt_abs_pointer();
+    test_8bitdo_multi_report_nkro();
     printf("=============================================\n");
     printf("Pano5250 G1 USB HID Test: %d PASS, %d FAIL\n", g_pass, g_fail);
     printf("=============================================\n");

@@ -28,13 +28,15 @@
 #define HID_EVT_KEY   1u
 #define HID_EVT_MOUSE 2u
 
+#define HID_FIELD_PRESENT 0x01u
+#define HID_FIELD_SIGNED  0x02u
+
 typedef struct {
-    uint8_t  present;
-    uint16_t bit_offset;
-    uint8_t  bit_size;
-    uint8_t  is_signed;
     int32_t  logical_min;
     int32_t  logical_max;
+    uint16_t bit_offset;
+    uint8_t  bit_size;
+    uint8_t  flags;
 } hid_field_t;
 
 typedef struct {
@@ -53,12 +55,13 @@ typedef struct {
 
     uint8_t     button_count;
     uint16_t    button_bit_offset[HID_MAX_BUTTONS];
-    hid_field_t rel_x;
-    hid_field_t rel_y;
-    hid_field_t abs_x;
-    hid_field_t abs_y;
-    hid_field_t wheel_v;
-    hid_field_t tip_switch;
+    hid_field_t axis_x;
+    hid_field_t axis_y;
+    uint16_t    tip_bit_offset;
+    uint8_t     tip_present;
+    uint16_t    wheel_bit_offset;
+    uint8_t     wheel_bit_size;
+    uint8_t     wheel_flags;
 } hid_input_report_t;
 
 typedef struct {

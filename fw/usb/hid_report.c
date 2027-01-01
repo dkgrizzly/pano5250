@@ -95,7 +95,17 @@ static hid_input_report_t *find_or_alloc_report(hid_device_caps_t *caps, uint8_t
     for (i = 0u; i < caps->report_count; i++) {
         if (caps->reports[i].report_id == report_id) return &caps->reports[i];
     }
-    if (caps->report_count >= HID_MAX_REPORTS) return 0;
+    if (caps->report_count >= HID_MAX_REPORTS) {
+        for (i = 0u; i < caps->report_count; i++) {
+            if (caps->reports[i].kinds == 0u) {
+                hid_input_report_t *r = &caps->reports[i];
+                hid_memzero(r, (uint32_t)sizeof(*r));
+                r->report_id = report_id;
+                return r;
+            }
+        }
+        return 0;
+    }
     {
         hid_input_report_t *r = &caps->reports[caps->report_count++];
         hid_memzero(r, (uint32_t)sizeof(*r));
@@ -107,12 +117,11 @@ static hid_input_report_t *find_or_alloc_report(hid_device_caps_t *caps, uint8_t
 #ifndef HID_NO_MOUSE
 static void record_field(hid_field_t *f, uint16_t bit_off, uint8_t bit_sz, const hid_global_state_t *g)
 {
-    f->present     = 1u;
-    f->bit_offset  = bit_off;
-    f->bit_size    = bit_sz;
     f->logical_min = g->logical_min;
     f->logical_max = (g->logical_max >= g->logical_min) ? g->logical_max : g->logical_min;
-    f->is_signed   = (g->logical_min < 0) ? 1u : 0u;
+    f->bit_offset  = bit_off;
+    f->bit_size    = bit_sz;
+    f->flags       = (uint8_t)(HID_FIELD_PRESENT | ((g->logical_min < 0) ? HID_FIELD_SIGNED : 0u));
 }
 #endif
 
@@ -172,7 +181,7 @@ static void parse_input_item(hid_device_caps_t *caps,
             rep->kinds |= HID_CAP_KEYBOARD;
             return;
         }
-        if (first_u <= 0x04u && g->report_count >= 64u && !rep->nkro_present) {
+        if (first_u <= 0x04u && g->report_count >= 48u && !rep->nkro_present) {
             uint16_t cnt = (uint16_t)((g->report_count > 256u) ? 256u : g->report_count);
             rep->nkro_present    = 1u;
             rep->nkro_usage_min  = (uint8_t)first_u;
@@ -207,27 +216,28 @@ static void parse_input_item(hid_device_caps_t *caps,
                 if (!(rep->kinds & HID_CAP_TABLET_ABS)) rep->kinds |= HID_CAP_MOUSE_REL;
             }
         } else if (page == HID_PAGE_DIGITIZER && u == 0x42u && bsz == 1u) {
-            record_field(&rep->tip_switch, off, bsz, g);
+            rep->tip_bit_offset = off;
+            rep->tip_present    = 1u;
             rep->kinds |= HID_CAP_TABLET_ABS;
         } else if (page == HID_PAGE_GENERIC_DESKTOP) {
             if (u == 0x30u) {
+                record_field(&rep->axis_x, off, bsz, g);
                 if (is_relative) {
-                    record_field(&rep->rel_x, off, bsz, g);
                     rep->kinds |= HID_CAP_MOUSE_REL;
                 } else {
-                    record_field(&rep->abs_x, off, bsz, g);
                     rep->kinds = (uint8_t)((rep->kinds & ~HID_CAP_MOUSE_REL) | HID_CAP_TABLET_ABS);
                 }
             } else if (u == 0x31u) {
+                record_field(&rep->axis_y, off, bsz, g);
                 if (is_relative) {
-                    record_field(&rep->rel_y, off, bsz, g);
                     rep->kinds |= HID_CAP_MOUSE_REL;
                 } else {
-                    record_field(&rep->abs_y, off, bsz, g);
                     rep->kinds = (uint8_t)((rep->kinds & ~HID_CAP_MOUSE_REL) | HID_CAP_TABLET_ABS);
                 }
             } else if (u == 0x38u) {
-                record_field(&rep->wheel_v, off, bsz, g);
+                rep->wheel_bit_offset = off;
+                rep->wheel_bit_size   = bsz;
+                rep->wheel_flags      = (uint8_t)(HID_FIELD_PRESENT | ((g->logical_min < 0) ? HID_FIELD_SIGNED : 0u));
                 rep->kinds |= HID_CAP_MOUSE_REL;
             }
 #endif
@@ -395,12 +405,14 @@ void hid_init_boot_mouse(hid_device_caps_t *out)
     r->button_bit_offset[0] = 0u;
     r->button_bit_offset[1] = 1u;
     r->button_bit_offset[2] = 2u;
-    r->rel_x.present = 1u; r->rel_x.bit_offset = 8u;  r->rel_x.bit_size = 8u;
-    r->rel_x.is_signed = 1u; r->rel_x.logical_min = -127; r->rel_x.logical_max = 127;
-    r->rel_y.present = 1u; r->rel_y.bit_offset = 16u; r->rel_y.bit_size = 8u;
-    r->rel_y.is_signed = 1u; r->rel_y.logical_min = -127; r->rel_y.logical_max = 127;
-    r->wheel_v.present = 1u; r->wheel_v.bit_offset = 24u; r->wheel_v.bit_size = 8u;
-    r->wheel_v.is_signed = 1u; r->wheel_v.logical_min = -127; r->wheel_v.logical_max = 127;
+    r->axis_x.logical_min = -127; r->axis_x.logical_max = 127;
+    r->axis_x.bit_offset = 8u;    r->axis_x.bit_size = 8u;
+    r->axis_x.flags = HID_FIELD_PRESENT | HID_FIELD_SIGNED;
+    r->axis_y.logical_min = -127; r->axis_y.logical_max = 127;
+    r->axis_y.bit_offset = 16u;   r->axis_y.bit_size = 8u;
+    r->axis_y.flags = HID_FIELD_PRESENT | HID_FIELD_SIGNED;
+    r->wheel_bit_offset = 24u; r->wheel_bit_size = 8u;
+    r->wheel_flags = HID_FIELD_PRESENT | HID_FIELD_SIGNED;
 }
 #endif
 
@@ -429,16 +441,22 @@ static uint32_t read_bits_u(const uint8_t *buf, uint16_t buf_len, uint16_t bit_o
 }
 
 #ifndef HID_NO_MOUSE
-static int32_t read_field_val(const uint8_t *buf, uint16_t buf_len, const hid_field_t *f)
+static int32_t read_bits_s(const uint8_t *buf, uint16_t buf_len, uint16_t bit_off, uint8_t nbits, uint8_t is_signed)
 {
     uint32_t u;
-    if (!f->present || ((uint32_t)f->bit_offset + f->bit_size) > (uint32_t)buf_len * 8u) return 0;
-    u = read_bits_u(buf, buf_len, f->bit_offset, f->bit_size);
-    if (f->is_signed && f->bit_size < 32u) {
-        uint32_t sign_bit = 1u << (f->bit_size - 1u);
+    if (nbits == 0u || ((uint32_t)bit_off + nbits) > (uint32_t)buf_len * 8u) return 0;
+    u = read_bits_u(buf, buf_len, bit_off, nbits);
+    if (is_signed && nbits < 32u) {
+        uint32_t sign_bit = 1u << (nbits - 1u);
         if (u & sign_bit) u |= ~(sign_bit - 1u);
     }
     return (int32_t)u;
+}
+
+static int32_t read_field_val(const uint8_t *buf, uint16_t buf_len, const hid_field_t *f)
+{
+    if (!(f->flags & HID_FIELD_PRESENT)) return 0;
+    return read_bits_s(buf, buf_len, f->bit_offset, f->bit_size, (uint8_t)((f->flags & HID_FIELD_SIGNED) != 0u));
 }
 
 static uint16_t scale_abs_axis(int32_t val, int32_t lmin, int32_t lmax, uint16_t target_dim)
@@ -521,7 +539,11 @@ uint32_t hid_decode_report(hid_input_state_t *st, const uint8_t *report, uint16_
             for (bi = 0u; bi < rep->nkro_bit_count; bi++) {
                 if (read_bits_u(report, len, (uint16_t)(rep->nkro_bit_offset + bi), 1u)) {
                     uint16_t u = (uint16_t)(rep->nkro_usage_min + bi);
-                    if (u <= 0xFFu) arr_add_unique(new_keys, &new_cnt, (uint8_t)u);
+                    if (u >= 0xE0u && u <= 0xE7u) {
+                        new_mods |= (uint8_t)(1u << (u - 0xE0u));
+                    } else if (u <= 0xFFu) {
+                        arr_add_unique(new_keys, &new_cnt, (uint8_t)u);
+                    }
                 }
             }
         }
@@ -579,24 +601,29 @@ uint32_t hid_decode_report(hid_input_state_t *st, const uint8_t *report, uint16_
                 btns |= (uint8_t)(1u << b);
             }
         }
-        if (rep->tip_switch.present && read_field_val(report, len, &rep->tip_switch) != 0) {
+        if (rep->tip_present && read_bits_u(report, len, rep->tip_bit_offset, 1u) != 0u) {
             btns |= 1u;
         }
         hid_memzero(&e, (uint32_t)sizeof(e));
         e.type        = HID_EVT_MOUSE;
         e.buttons     = btns;
         e.has_buttons = (btns != st->last_buttons) ? 1u : 0u;
-        if ((rep->kinds & HID_CAP_TABLET_ABS) && rep->abs_x.present && rep->abs_y.present) {
-            int32_t ax = read_field_val(report, len, &rep->abs_x);
-            int32_t ay = read_field_val(report, len, &rep->abs_y);
+        if ((rep->kinds & HID_CAP_TABLET_ABS) &&
+            (rep->axis_x.flags & HID_FIELD_PRESENT) &&
+            (rep->axis_y.flags & HID_FIELD_PRESENT)) {
+            int32_t ax = read_field_val(report, len, &rep->axis_x);
+            int32_t ay = read_field_val(report, len, &rep->axis_y);
             e.is_abs     = 1u;
-            e.dx         = (int16_t)scale_abs_axis(ax, rep->abs_x.logical_min, rep->abs_x.logical_max, st->screen_w);
-            e.dy         = (int16_t)scale_abs_axis(ay, rep->abs_y.logical_min, rep->abs_y.logical_max, st->screen_h);
+            e.dx         = (int16_t)scale_abs_axis(ax, rep->axis_x.logical_min, rep->axis_x.logical_max, st->screen_w);
+            e.dy         = (int16_t)scale_abs_axis(ay, rep->axis_y.logical_min, rep->axis_y.logical_max, st->screen_h);
             e.has_motion = 1u;
         } else {
-            e.dx = (int16_t)read_field_val(report, len, &rep->rel_x);
-            e.dy = (int16_t)read_field_val(report, len, &rep->rel_y);
-            e.wheel_v = (int16_t)read_field_val(report, len, &rep->wheel_v);
+            e.dx = (int16_t)read_field_val(report, len, &rep->axis_x);
+            e.dy = (int16_t)read_field_val(report, len, &rep->axis_y);
+            if (rep->wheel_flags & HID_FIELD_PRESENT) {
+                e.wheel_v = (int16_t)read_bits_s(report, len, rep->wheel_bit_offset, rep->wheel_bit_size,
+                                                 (uint8_t)((rep->wheel_flags & HID_FIELD_SIGNED) != 0u));
+            }
             e.has_motion = (e.dx != 0 || e.dy != 0) ? 1u : 0u;
         }
         if (e.has_motion || e.has_buttons || e.wheel_v != 0) {
@@ -682,6 +709,7 @@ uint8_t hid_bus_attach_all(hid_bus_mgr_t *mgr, isp_usb_bus_t *bus,
                 hid_input_state_init(&ctx->state, &caps, screen_w, screen_h);
 
                 if (log_fn) {
+                    uint8_t ri;
                     log_fn("S");
                     log_hex2(log_fn, slot);
                     log_fn(" a=");
@@ -692,6 +720,18 @@ uint8_t hid_bus_attach_all(hid_bus_mgr_t *mgr, isp_usb_bus_t *bus,
                     log_hex2(log_fn, caps.cap_flags);
                     log_fn(" e=");
                     log_hex2(log_fn, ep->ep_in);
+                    log_fn(" r=");
+                    log_hex2(log_fn, caps.report_count);
+                    for (ri = 0u; ri < caps.report_count; ri++) {
+                        const hid_input_report_t *rr = &caps.reports[ri];
+                        log_fn(" [");
+                        log_hex2(log_fn, rr->report_id);
+                        log_fn(":");
+                        log_hex2(log_fn, rr->kinds);
+                        log_fn(":");
+                        log_fn(rr->nkro_present ? "N" : (rr->key_array_count ? "K" : "-"));
+                        log_fn("]");
+                    }
                     log_fn("\r\n");
                 }
             }

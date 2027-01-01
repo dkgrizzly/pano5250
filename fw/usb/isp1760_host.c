@@ -449,6 +449,13 @@ int isp_usb_int_in_poll_slot(isp_usb_bus_t *bus, isp_usb_dev_t *dev,
         log_hex32((uint32_t)out_len);
         log_str(" d3=");
         log_hex32(dw3);
+        if (out_len >= 4 && buf) {
+            const uint8_t *bp = (const uint8_t *)buf;
+            uint32_t w = ((uint32_t)bp[0] << 24) | ((uint32_t)bp[1] << 16) |
+                         ((uint32_t)bp[2] << 8)  | (uint32_t)bp[3];
+            log_str(" b=");
+            log_hex32(w);
+        }
         log_str("\r\n");
     }
     (void)isp_usb_int_in_arm_slot(bus, dev, ep_idx, slot);

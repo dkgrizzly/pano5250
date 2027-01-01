@@ -873,7 +873,7 @@ int main(void)
         int usb_rc = isp_usb_host_init(&g_usb, uart_puts);
         if (usb_rc == 0) {
             g_usb_ok = 1u;
-            g_usb_slots = hid_bus_attach_all(&g_hid, &g_usb, 1280u, 960u, g_rx_frame, 512u, uart_puts);
+            g_usb_slots = hid_bus_attach_all(&g_hid, &g_usb, 1280u, 960u, g_rx_frame, 1024u, uart_puts);
         }
         uart_puts("USB RC=");
         uart_hex4((uint16_t)usb_rc);
@@ -928,7 +928,7 @@ int main(void)
             g_prev_btn = btn;
 
             if (g_usb_ok && isp_usb_poll_hotplug(&g_usb) > 0) {
-                g_usb_slots = hid_bus_attach_all(&g_hid, &g_usb, 1280u, 960u, g_rx_frame, 512u, uart_puts);
+                g_usb_slots = hid_bus_attach_all(&g_hid, &g_usb, 1280u, 960u, g_rx_frame, 1024u, uart_puts);
             }
 
             if (!phy_found) {
